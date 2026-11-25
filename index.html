@@ -724,7 +724,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.14.0';
+const VERSION = '1.14.1';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -901,7 +901,17 @@ function fmt(n, dec) {
 const feverTone = (name) => (/빨강|빨간/.test(name || '') ? 'red' : /파랑|파란/.test(name || '') ? 'blue' : '');
 const medDot = (name) => { const t = feverTone(name); return t ? `<i class="mdot ${t}" aria-hidden="true"></i>` : ''; };
 const tempClass = (v) => (Number(v) >= 38 ? 'hot' : Number(v) >= 37.5 ? 'warm' : '');
-const hasAmount = (r) => r.amount !== '' && r.amount != null && !isNaN(r.amount);
+/* 체온 빨리 넣기: 치는 동안 바로 바꿈. 368 → 36.8(350~430).
+   1.14.1: 말할 때처럼 앞의 3을 빼고 79 → 37.9, 7.9 → 37.9(50~99, 5.0~9.9만).
+   넣을 수 있는 체온은 35.0~43.0(1.14.1, 전에는 34.0부터). 그래서 40~43은 34.x와 겹치지 않고 40.0~43.0, 40도대 소수는 402처럼 세 자리로 */
+const TEMP_MIN = 35, TEMP_MAX = 43;
+const tempShort = (s) => {
+  if (/^\d{3}$/.test(s) && Number(s) >= TEMP_MIN * 10 && Number(s) <= TEMP_MAX * 10) return `${s.slice(0, 2)}.${s[2]}`;
+  if (/^[5-9]\d$/.test(s)) return `3${s[0]}.${s[1]}`;
+  if (/^[5-9]\.\d$/.test(s)) return `3${s}`;
+  return s;
+};
+const hasAmount =(r) => r.amount !== '' && r.amount != null && !isNaN(r.amount);
 
 function describe(r) {
   switch (r.type) {
@@ -1917,16 +1927,16 @@ function openRecord(type, existing, opt) {
   if (type === '체온') {
     const f = h('div', { class:'field' }); f.appendChild(h('span', { class:'field-label' }, '체온'));
     const nf = numberField({ mode:'dec', unit:'℃', placeholder:'36.8', value:hasAmount(st) ? Number(st.amount).toFixed(1) : '', decimals:1, huge:true,
-      transform:(s) => (/^\d{3}$/.test(s) && Number(s) >= 340 && Number(s) <= 430 ? `${s.slice(0, 2)}.${s[2]}` : s),
+      transform:tempShort,
       onInput:(s) => { st._raw = s; err.textContent = ''; } });
     st._raw = nf.input.value;
     f.appendChild(nf.el);
-    f.appendChild(h('p', { class:'hint' }, '숫자 세 개만 눌러도 돼요. 368을 누르면 36.8이 돼요.'));
+    f.appendChild(h('p', { class:'hint' }, '368은 36.8, 앞의 3을 빼고 79만 눌러도 37.9가 돼요. 40도부터는 402처럼 눌러 주세요.'));
     body.appendChild(f);
     focusTarget = nf.input;
     validate = () => {
       const v = Number(st._raw);
-      if (!st._raw || isNaN(v) || v < 34 || v > 43) { err.textContent = '체온을 34.0에서 43.0 사이로 넣어 주세요.'; return false; }
+      if (!st._raw || isNaN(v) || v < TEMP_MIN || v > TEMP_MAX) { err.textContent = '체온을 35.0에서 43.0 사이로 넣어 주세요.'; return false; }
       st.amount = Math.round(v * 10) / 10; st.unit = '℃'; return true;
     };
   }
