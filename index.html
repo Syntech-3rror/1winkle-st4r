@@ -644,7 +644,23 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 .ctable td:first-child{font-family:var(--font);font-weight:400}
 .ctable td.na{color:var(--muted);font-weight:400}
 .ctable td.hot{color:var(--temp)}
+.ctable td.warm{color:var(--warn)}
 .ctable tr.today td:first-child{color:var(--muted)}
+/* 카드별 표(1.14.0): 제목 줄 오른쪽 '표로 보기', 글자 칸, 체온 표의 날짜 구분 줄과 해열제, 메모 칸 */
+.chead{display:flex;align-items:baseline;gap:8px}
+.chead h3{flex:1;min-width:0;flex-wrap:wrap;row-gap:0}
+.chead .ctog{flex:none;white-space:nowrap;margin-right:-4px}
+.cset .readout+.ctable{margin-top:2px}
+.ctable th.tx,.ctable td.tx{text-align:left;padding-left:10px}
+.ctable td.tx,.ctable td.tm{font-family:var(--font);font-weight:400}
+.ctable td.wrap{white-space:normal;min-width:5em}
+.ctable tr.tday td{padding:16px 2px 6px;text-align:left;font-family:var(--font);font-weight:400;white-space:normal;color:var(--ink)}
+.ctable .tdh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 10px}
+.ctable .tdh span{font-size:13px;color:var(--muted)}
+.ctable td.med,.ctable td.memo,.ctable td.fm{text-align:left;padding-left:10px;font-family:var(--font);font-weight:400;white-space:normal}
+.ctable td.med small{display:block;font-size:12px;line-height:1.35;color:var(--muted)}
+.ctable td.memo{font-size:13px;color:var(--muted)}
+.ctable .nw{white-space:nowrap}
 
 /* toast */
 .toast{position:fixed;left:0;right:0;margin:0 auto;bottom:calc(150px + env(safe-area-inset-bottom));z-index:40;display:flex;align-items:center;gap:16px;width:max-content;max-width:calc(100% - 32px);padding:12px 18px;border-radius:18px;background:var(--ink);color:var(--bg);font-size:15px;opacity:0;transform:translateY(16px);pointer-events:none;transition:opacity .2s,transform .2s}
@@ -708,7 +724,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.13.1';
+const VERSION = '1.14.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -2128,9 +2144,13 @@ function openRecord(type, existing, opt) {
 
 /* ---------- 그래프 ---------- */
 const PERIODS = [['7', '7일'], ['30', '30일'], ['90', '90일'], ['all', '전체']];
-const chartPrefs = Object.assign({ period:'30', table:false }, store.get('chartPrefs', {}));
+const chartPrefs = Object.assign({ period:'30', tables:{} }, store.get('chartPrefs', {}));
 if (!PERIODS.some((p) => p[0] === chartPrefs.period)) chartPrefs.period = '30';
+// 표는 카드마다 따로 켜고 이 폰에 기억(1.14.0). 예전에 모든 카드를 한 표로 보던 설정(table)은 없앰
+if (!chartPrefs.tables || typeof chartPrefs.tables !== 'object' || Array.isArray(chartPrefs.tables)) chartPrefs.tables = {};
+delete chartPrefs.table;
 const saveChartPrefs = () => store.set('chartPrefs', chartPrefs);
+const asTable = (key) => !!chartPrefs.tables[key];
 let chartAll = null, chartBusy = false, chartErr = '', chartUI = null, chartResize = 0;
 const CL = 38, CR = 6;   // 그래프 왼쪽(눈금 글자)과 오른쪽 여백
 
@@ -2312,8 +2332,46 @@ function seg(options, value, onPick, small) {
   draw();
   return el;
 }
-const card = (title, sub) => h('section', { class:'cset' }, `<h3>${esc(title)}${sub ? ` <small>${esc(sub)}</small>` : ''}</h3>`);
+/* 카드. key가 있으면 제목 줄 오른쪽에 '표로 보기'(1.14.0). 누르면 그 카드만 그래프와 표를 바꾸고 이 폰에 기억.
+   다시 그린 뒤에도 그 카드 제목이 화면에서 같은 자리에 있도록 스크롤을 맞춤 */
+function card(title, sub, key) {
+  const sec = h('section', { class:'cset' });
+  const h3 = `<h3>${esc(title)}${sub ? ` <small>${esc(sub)}</small>` : ''}</h3>`;
+  if (!key) { sec.innerHTML = h3; return sec; }
+  sec.dataset.card = key;
+  const head = h('div', { class:'chead' }, h3);
+  const btn = h('button', { class:'text-btn ctog', type:'button' }, asTable(key) ? '그래프로 보기' : '표로 보기');
+  btn.addEventListener('click', () => {
+    const sc = sec.closest('.sheet-body'), y0 = sec.getBoundingClientRect().top;
+    if (asTable(key)) delete chartPrefs.tables[key]; else chartPrefs.tables[key] = true;
+    saveChartPrefs();
+    paintCharts();
+    const ns = chartUI && chartUI.content.querySelector(`.cset[data-card="${key}"]`);
+    if (sc && ns) sc.scrollTop += ns.getBoundingClientRect().top - y0;
+  });
+  head.appendChild(btn);
+  sec.appendChild(head);
+  return sec;
+}
 const emptyLine = (text) => h('p', { class:'cempty' }, esc(text));
+const dayCell = (d) => (d === todayStr() ? '오늘' : `${mdShort(d)} ${WEEK[parseD(d).getDay()]}`);
+
+/* 날짜별 표(1.14.0): 오늘부터 기간 첫날까지 최근 날짜가 위. 기간 안에서 기록이 처음 있는 날보다 앞은 뺌. 기록 없는 날은 '–'
+   cols: { th:머리글, v:(a, d) => 칸 html, cls:(a) => 칸 class, tx:글자 칸(왼쪽, 보통 굵기), tm:보통 굵기(오른쪽), wrap:줄바꿈 } */
+function dayTable(ctx, cols, has) {
+  const t = todayStr(), days = dayList(ctx.from, t).reverse();
+  let last = -1;
+  days.forEach((d, i) => { const a = ctx.agg[d]; if (a && has(a)) last = i; });
+  if (last < 0) return null;
+  const na = '<td class="na">–</td>';
+  const cl = (c, more) => [c.tx && 'tx', c.tm && 'tm', c.wrap && 'wrap', more].filter(Boolean).join(' ');
+  const rows = days.slice(0, last + 1).map((d) => {
+    const a = ctx.agg[d], ok = !!(a && has(a));
+    return `<tr${d === t ? ' class="today"' : ''}><td>${dayCell(d)}</td>${
+      cols.map((c) => (ok ? `<td class="${cl(c, c.cls ? c.cls(a) : '')}">${c.v(a, d)}</td>` : na)).join('')}</tr>`;
+  }).join('');
+  return h('table', { class:'ctable' }, `<thead><tr><th>날짜</th>${cols.map((c) => `<th class="${c.tx ? 'tx' : ''}">${esc(c.th)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody>`);
+}
 const swatch = (c, dot) => `<i class="swatch${dot ? ' dot' : ''}" style="background:var(--${c})"></i>`;
 
 
@@ -2377,26 +2435,39 @@ function changeText(m, c) {
 }
 const lineSw = (c) => `<i class="swatch line" style="background:var(--${c})"></i>`;
 
+// key: 카드별 표 기억 이름(1.14.0), tcols: 표 칸(그래프 점을 눌렀을 때 나오는 값과 설명)
+const gapStart = (a, d) => { const p = ampm(a.gapFrom.time); return `${a.gapFrom.date !== d ? '전날 ' : ''}${p.ap} ${p.hm}`; };
 const FEED_METRICS = [
-  { title:'하루 수유량', pick:(a) => a.feedMl, has:(a) => a.feedN > 0, unit:'ml', dec:0, same:10, detail:(a) => `${a.feedN}회` },
-  { title:'1회 수유량', pick:(a) => a.feedMl / a.feedN, has:(a) => a.feedN > 0 && a.feedMl > 0, unit:'ml', dec:0, same:3, detail:(a) => `${a.feedN}회, 하루 ${nf(a.feedMl)}ml` },
-  { title:'수유 횟수', pick:(a) => a.feedN, has:(a) => a.feedN > 0, unit:'회', dec:1, int:true, same:0.3, detail:(a) => `하루 ${nf(a.feedMl)}ml` },
-  { title:'가장 긴 수유 간격', pick:(a) => a.gap / 3600000, has:(a) => a.gap > 0, hours:true, steps:[1, 2, 3, 4, 6], same:10 / 60, fmtY:(t) => `${t}시간`,
-    detail:(a, d) => { const p = ampm(a.gapFrom.time); return `${a.gapFrom.date !== d ? '전날 ' : ''}${p.ap} ${p.hm}부터`; } },
+  { key:'feedDay', title:'하루 수유량', pick:(a) => a.feedMl, has:(a) => a.feedN > 0, unit:'ml', dec:0, same:10, detail:(a) => `${a.feedN}회`,
+    tcols:[{ th:'ml', v:(a) => nf(a.feedMl) }, { th:'회', v:(a) => a.feedN }] },
+  { key:'feedOne', title:'1회 수유량', pick:(a) => a.feedMl / a.feedN, has:(a) => a.feedN > 0 && a.feedMl > 0, unit:'ml', dec:0, same:3, detail:(a) => `${a.feedN}회, 하루 ${nf(a.feedMl)}ml`,
+    tcols:[{ th:'1회 ml', v:(a) => nf(a.feedMl / a.feedN) }, { th:'회', v:(a) => a.feedN }, { th:'하루 ml', v:(a) => nf(a.feedMl) }] },
+  { key:'feedN', title:'수유 횟수', pick:(a) => a.feedN, has:(a) => a.feedN > 0, unit:'회', dec:1, int:true, same:0.3, detail:(a) => `하루 ${nf(a.feedMl)}ml`,
+    tcols:[{ th:'회', v:(a) => a.feedN }, { th:'하루 ml', v:(a) => nf(a.feedMl) }] },
+  { key:'feedGap', title:'가장 긴 수유 간격', pick:(a) => a.gap / 3600000, has:(a) => a.gap > 0, hours:true, steps:[1, 2, 3, 4, 6], same:10 / 60, fmtY:(t) => `${t}시간`,
+    detail:(a, d) => `${gapStart(a, d)}부터`,
+    tcols:[{ th:'간격', tm:true, v:(a) => hmHtml(a.gap) }, { th:'시작', tx:true, v:(a, d) => gapStart(a, d) }] },
 ];
 
 function trendCard(ctx, m) {
-  const sec = card(m.title);
-  const sr = daySeries(ctx, m.pick, m.has);
-  if (!sr.vals.some((v) => v != null)) { sec.appendChild(emptyLine(m.empty || '이 기간에는 기록이 없어요.')); return sec; }
+  const sec = card(m.title, '', m.key);
   const ro = readout();
-  const smooth = ctx.smooth && !m.noSmooth;
-  const ch = trendChart({ W:ctx.W, H:m.H || 150, days:ctx.days, series:[{ vals:sr.vals, avg:sr.avg, color:m.color || 'cv-feed' }], smooth,
-    fmtY:m.fmtY || ((t) => nf(t, 1)), int:m.int, steps:m.steps, zero:m.zero, aria:`${m.title} 추이 꺾은선그래프` });
   const cmp = weekCompare(ctx, m.pick, m.has), ct = changeText(m, cmp), avgLabel = m.avgLabel || '최근 7일 평균';
   const def = () => (cmp.last != null
     ? ro.set(avgLabel, `${valHtml(m, cmp.last)}${ct ? `<span class="rs">, ${ct}</span>` : ''}`)
     : ro.set(avgLabel, '최근 7일에는 기록이 없어요', true));
+  if (m.key && asTable(m.key)) {
+    const tb = dayTable(ctx, m.tcols, m.has);
+    if (!tb) { sec.appendChild(emptyLine(m.empty || '이 기간에는 기록이 없어요.')); return sec; }
+    def();
+    sec.append(ro.el, tb);
+    return sec;
+  }
+  const sr = daySeries(ctx, m.pick, m.has);
+  if (!sr.vals.some((v) => v != null)) { sec.appendChild(emptyLine(m.empty || '이 기간에는 기록이 없어요.')); return sec; }
+  const smooth = ctx.smooth && !m.noSmooth;
+  const ch = trendChart({ W:ctx.W, H:m.H || 150, days:ctx.days, series:[{ vals:sr.vals, avg:sr.avg, color:m.color || 'cv-feed' }], smooth,
+    fmtY:m.fmtY || ((t) => nf(t, 1)), int:m.int, steps:m.steps, zero:m.zero, aria:`${m.title} 추이 꺾은선그래프` });
   const show = (i) => {
     ch.mark(i);
     if (i == null) return def();
@@ -2412,16 +2483,23 @@ function trendCard(ctx, m) {
 }
 
 function diaperCard(ctx) {
-  const sec = card('소변과 대변');
+  const sec = card('소변과 대변', '', 'diaper');
   const has = (a) => a.diaper > 0, pk = (a) => a.pee, qk = (a) => a.poo;
-  const P = daySeries(ctx, pk, has), Q = daySeries(ctx, qk, has);
-  if (!P.vals.some((v) => v != null)) { sec.appendChild(emptyLine('이 기간에는 소변과 대변 기록이 없어요.')); return sec; }
   const ro = readout();
-  const ch = trendChart({ W:ctx.W, H:170, days:ctx.days, series:[{ vals:P.vals, avg:P.avg, color:'cv-pee' }, { vals:Q.vals, avg:Q.avg, color:'cv-poo' }],
-    smooth:ctx.smooth, fmtY:(t) => nf(t), int:true, zero:true, aria:'소변과 대변 횟수 추이 꺾은선그래프' });
   const cp = weekCompare(ctx, pk, has), cq = weekCompare(ctx, qk, has);
   const both = (p, q, dec) => `소변 <span class="num">${nf(p, dec)}</span>회<span class="rs">, </span>대변 <span class="num">${nf(q, dec)}</span>회`;
   const def = () => (cp.last != null ? ro.set('최근 7일 하루 평균', both(cp.last, cq.last, 1)) : ro.set('최근 7일 하루 평균', '최근 7일에는 기록이 없어요', true));
+  if (asTable('diaper')) {
+    const tb = dayTable(ctx, [{ th:'소변', v:(a) => a.pee }, { th:'대변', v:(a) => a.poo }], has);
+    if (!tb) { sec.appendChild(emptyLine('이 기간에는 소변과 대변 기록이 없어요.')); return sec; }
+    def();
+    sec.append(ro.el, tb);
+    return sec;
+  }
+  const P = daySeries(ctx, pk, has), Q = daySeries(ctx, qk, has);
+  if (!P.vals.some((v) => v != null)) { sec.appendChild(emptyLine('이 기간에는 소변과 대변 기록이 없어요.')); return sec; }
+  const ch = trendChart({ W:ctx.W, H:170, days:ctx.days, series:[{ vals:P.vals, avg:P.avg, color:'cv-pee' }, { vals:Q.vals, avg:Q.avg, color:'cv-poo' }],
+    smooth:ctx.smooth, fmtY:(t) => nf(t), int:true, zero:true, aria:'소변과 대변 횟수 추이 꺾은선그래프' });
   const show = (i) => {
     ch.mark(i);
     if (i == null) return def();
@@ -2437,16 +2515,64 @@ function diaperCard(ctx) {
 
 function foodCard(ctx) {
   const grams = Object.values(ctx.agg).some((a) => a.foodG > 0);
+  const what = (a) => a.foods.map((r) => `${r.name || '이유식'}${hasAmount(r) ? ` ${fmt(r.amount, 0)}g` : ''}`).join(', ');
   return trendCard(ctx, {
-    title:'이유식', color:'cv-food', noSmooth:true, zero:true, int:true, H:140, empty:'이 기간에는 이유식 기록이 없어요.',
+    key:'food', title:'이유식', color:'cv-food', noSmooth:true, zero:true, int:true, H:140, empty:'이 기간에는 이유식 기록이 없어요.',
     pick:grams ? (a) => a.foodG : (a) => a.foodN, has:(a) => a.foodN > 0, unit:grams ? 'g' : '번', dec:grams ? 0 : 1, same:grams ? 3 : 0.3,
     avgLabel:'최근 7일, 먹은 날 평균', fmtY:(t) => nf(t),
-    detail:(a) => a.foods.map((r) => `${r.name || '이유식'}${hasAmount(r) ? ` ${fmt(r.amount, 0)}g` : ''}`).join(', '),
+    detail:what,
+    tcols:[{ th:grams ? 'g' : '번', v:(a) => (grams && a.foodG ? nf(a.foodG) : `${a.foodN}번`) },
+      { th:'먹은 것', tx:true, wrap:true, v:(a) => a.foods.map((r) => esc(`${r.name || '이유식'}${hasAmount(r) ? ` ${fmt(r.amount, 0)}g` : ''}`)).join(', ') }],   // 줄이 바뀌어도 g는 메뉴 옆에
   });
 }
 
+/* 체온과 해열제 표(1.14.0): 그래프에 그리는 체온, 해열제와 그 사이 발열 시작, 끝을 빠짐없이 한 건에 한 줄.
+   날짜마다 구분 줄(그날 최고 체온, 해열제 횟수), 최근 것이 위. 해열제는 직전 같은 색부터 지난 시간(48시간 안, 기간 밖 투약도 셈) */
+function feverTable(ctx, temps, doses) {
+  const marks = [];
+  (ctx.eps || []).forEach((e) => [[e.start, '시작'], [e.end, '끝']].forEach(([r, w]) => {
+    if (r && r.date >= ctx.from && r.date <= ctx.to) marks.push({ r, k:'m', text:`${e.n}차 발열 ${w}` });
+  }));
+  const items = temps.map((r) => ({ r, k:'t' })).concat(doses.map((r) => ({ r, k:'d' })), marks).sort((a, b) => byTimeAsc(b.r, a.r));
+  const allDoses = ctx.list.filter((r) => r.type === '투약' && feverTone(r.name)).sort(byTimeAsc);
+  const hasDose = doses.length > 0, hasMemo = items.some((it) => String(it.r.memo || '').trim());
+  const ncol = 2 + (hasDose ? 1 : 0) + (hasMemo ? 1 : 0);
+  const memoTd = (r) => (hasMemo ? `<td class="memo">${esc(String(r.memo || '').trim())}</td>` : '');
+  const day = {};
+  items.forEach((it) => {
+    const o = day[it.r.date] || (day[it.r.date] = { top:null, red:0, blue:0 });
+    if (it.k === 't' && (o.top == null || Number(it.r.amount) > o.top)) o.top = Number(it.r.amount);
+    if (it.k === 'd') o[feverTone(it.r.name)]++;
+  });
+  let cur = '', rows = '';
+  items.forEach((it) => {
+    const r = it.r;
+    if (r.date !== cur) {
+      cur = r.date;
+      const o = day[cur], dw = dayWord(cur);
+      const bits = [o.top != null && `최고 ${o.top.toFixed(1)}℃`, (o.red || o.blue) && `해열제 빨강 ${o.red}번, 파랑 ${o.blue}번`].filter(Boolean).join(', ');
+      rows += `<tr class="tday"><td colspan="${ncol}"><div class="tdh"><b>${esc(dayName(cur))}${dw ? ` (${dw})` : ''}</b><span>${esc(bits)}</span></div></td></tr>`;
+    }
+    const p = ampm(r.time), at = `<td>${p.ap} ${p.hm}</td>`;
+    if (it.k === 't') {
+      const v = Number(r.amount);
+      rows += `<tr>${at}<td class="${tempClass(v)}">${esc(v.toFixed(1))}℃</td>${hasDose ? '<td></td>' : ''}${memoTd(r)}</tr>`;
+    } else if (it.k === 'd') {
+      const tone = feverTone(r.name), tn = tone === 'red' ? '빨강' : '파랑';
+      const prev = allDoses.filter((x) => feverTone(x.name) === tone && byTimeAsc(x, r) < 0).pop();
+      const gap = prev ? toDate(r.date, r.time) - toDate(prev.date, prev.time) : 0;
+      const label = String(r.name || '').replace(/^해열제\s*/, '').trim() || tn;
+      const amt = hasAmount(r) ? ` <span class="num">${esc(fmt(r.amount, 2))}</span>${esc(r.unit || 'ml')}` : '';
+      rows += `<tr>${at}<td></td><td class="med">${medDot(r.name)}${esc(label)}${amt}${gap > 0 && gap < 48 * 3600000 ? `<small>직전 ${tn}부터 <span class="nw">${esc(hmText(gap))}</span></small>` : ''}</td>${memoTd(r)}</tr>`;
+    } else {
+      rows += `<tr>${at}<td class="fm" colspan="${hasDose ? 2 : 1}">${esc(it.text)}</td>${memoTd(r)}</tr>`;
+    }
+  });
+  return h('table', { class:'ctable ftable' }, `<thead><tr><th>시각</th><th>체온</th>${hasDose ? '<th class="tx">해열제</th>' : ''}${hasMemo ? '<th class="tx">메모</th>' : ''}</tr></thead><tbody>${rows}</tbody>`);
+}
+
 function tempCard(ctx) {
-  const sec = card('체온과 해열제', ctx.sub);
+  const sec = card('체온과 해열제', ctx.sub, 'temp');
   if (ctx.eps && ctx.eps.length) {
     sec.appendChild(seg(ctx.eps.map((e) => [String(e.n), `${e.n}차 발열`]), String(ctx.ep.n), (v) => { chartPrefs.fever = v; saveChartPrefs(); paintCharts(); }, true));
     const inEp = (r) => keyOf(r) >= keyOf(ctx.ep.start) && (!ctx.ep.end || keyOf(r) <= keyOf(ctx.ep.end));
@@ -2465,6 +2591,7 @@ function tempCard(ctx) {
   const temps = ctx.list.filter((r) => r.type === '체온' && hasAmount(r) && inR(r)).sort(byTimeAsc);
   const doses = ctx.list.filter((r) => r.type === '투약' && feverTone(r.name) && inR(r)).sort(byTimeAsc);
   if (!temps.length && !doses.length) { sec.appendChild(emptyLine('이 기간에는 체온과 해열제 기록이 없어요.')); return sec; }
+  if (asTable('temp')) { sec.appendChild(feverTable(ctx, temps, doses)); return sec; }
   const ro = readout();
   const W = ctx.W, n = ctx.days.length, pw = W - CL - CR;
   const T = 10, PH = temps.length ? 140 : 0, TR = 24;
@@ -2584,14 +2711,26 @@ function growthChart(W, list, unit, dec, minSpan) {
   return { el:svgWrap(W, H, `${unit === 'kg' ? '체중' : '키'} 꺾은선그래프`, s), pts };
 }
 
+// 체중, 키 표(1.14.0): 잰 날마다 한 줄(날짜, 생후 며칠째, 값, 지난번보다), 최근 것이 위
+function growthTable(list, unit, dec) {
+  const birth = /^\d{4}-\d{2}-\d{2}$/.test(cfg.birth || '') ? cfg.birth : '';
+  const rows = list.map((r, i) => {
+    const p = i > 0 ? list[i - 1] : null, diff = p ? Number(r.amount) - Number(p.amount) : 0;
+    const dt = !p ? '<td class="na">–</td>' : `<td>${Math.abs(diff) < 0.005 ? '0' : `${diff > 0 ? '+' : '-'}${esc(nf(Math.abs(diff), dec))}`}</td>`;
+    return `<tr><td>${dayCell(r.date)}</td>${birth ? `<td class="tm">${r.date >= birth ? `${daysBetween(birth, r.date) + 1}일째` : ''}</td>` : ''}<td>${esc(nf(r.amount, dec))}</td>${dt}</tr>`;
+  }).reverse().join('');
+  return h('table', { class:'ctable' }, `<thead><tr><th>날짜</th>${birth ? '<th>생후</th>' : ''}<th>${unit}</th><th>지난번보다</th></tr></thead><tbody>${rows}</tbody>`);
+}
+
 function growthCard(ctx) {
-  const sec = card('체중과 키', '전체 기간');
+  const sec = card('체중과 키', '전체 기간', 'growth');
   const pick = (type) => ctx.list.filter((r) => r.type === type && hasAmount(r)).sort(byTimeAsc);
   const ws = pick('체중'), hs = pick('키');
   if (!ws.length && !hs.length) { sec.appendChild(emptyLine('아직 체중과 키 기록이 없어요. 기록을 남기면 자라는 모습이 여기에 그려져요.')); return sec; }
   [[ws, '체중', 'kg', 2, 1], [hs, '키', 'cm', 1, 4]].forEach(([list, name, unit, dec, span]) => {
     sec.appendChild(h('p', { class:'clabel' }, `${swatch('cv-grow')}${name}`));
     if (!list.length) { sec.appendChild(emptyLine(`아직 ${name} 기록이 없어요.`)); return; }
+    if (asTable('growth')) { sec.appendChild(growthTable(list, unit, dec)); return; }
     const ro = readout();
     const g = growthChart(ctx.W, list, unit, dec, span);
     const svg = g.el.firstChild, ring = svg.querySelector('.ring');
@@ -2615,23 +2754,9 @@ function growthCard(ctx) {
   return sec;
 }
 
-function chartTable(ctx) {
-  const t = todayStr(), na = '<td class="na">–</td>';
-  const rows = ctx.days.slice().reverse().map((d) => {
-    const a = ctx.agg[d];
-    return `<tr${d === t ? ' class="today"' : ''}><td>${d === t ? '오늘' : `${mdShort(d)} ${WEEK[parseD(d).getDay()]}`}</td>${
-      a && a.feedN ? `<td>${nf(a.feedMl)}</td><td>${a.feedN}</td>` : na + na}${
-      a && a.diaper ? `<td>${a.pee}</td><td>${a.poo}</td>` : na + na}${
-      a && a.foodN ? `<td>${a.foodG ? nf(a.foodG) : `${a.foodN}번`}</td>` : na}${
-      a && a.maxT != null ? `<td class="${a.maxT >= 38 ? 'hot' : ''}">${a.maxT.toFixed(1)}</td>` : na}</tr>`;
-  }).join('');
-  return h('table', { class:'ctable' }, `<thead><tr><th>날짜</th><th>수유 ml</th><th>회</th><th>소변</th><th>대변</th><th>이유식 g</th><th>최고 체온</th></tr></thead><tbody>${rows}</tbody>`);
-}
-
 function paintCharts() {
   const ui = chartUI;
   if (!ui || !ui.body.isConnected) return;
-  ui.tableBtn.textContent = chartPrefs.table ? '그래프로 보기' : '표로 보기';
   if (connected() && !chartAll && chartBusy) {
     ui.note.innerHTML = '';
     ui.content.innerHTML = '<p class="cload">시트에서 기록을 불러오고 있어요.</p>';
@@ -2645,7 +2770,6 @@ function paintCharts() {
   const days = dayList(from, to);
   const ctx = { list, agg, from, to, days, W, smooth:days.length >= 21 };
   const today = todayStr();
-  const withToday = Object.assign({}, ctx, { to:today, days:days.concat(today) });
   // 체온 그래프는 기간 안에서 체온이나 해열제 기록이 처음 있는 날부터 오늘까지 (최소 3일)
   let tFrom = today;
   list.forEach((r) => { if (r.date >= from && r.date < tFrom && (r.type === '체온' || (r.type === '투약' && feverTone(r.name)))) tFrom = r.date; });
@@ -2661,17 +2785,16 @@ function paintCharts() {
     tempCtx = Object.assign({}, ctx, { from:eFrom, to:eTo, days:dayList(eFrom, eTo), eps, ep,
       sub:`${md(ep.start.date)} ~ ${ep.end ? md(ep.end.date) : '지금'}` });
   }
-  const range = chartPrefs.table ? `${md(from)} ~ 오늘` : `${md(from)} ~ ${md(to)}${ctx.smooth ? ', 굵은 선은 7일 평균' : ''}`;
+  const range = `${md(from)} ~ ${md(to)}${ctx.smooth ? ', 굵은 선은 7일 평균' : ''}`;
   let note = `<p class="cnote"><span>${esc(range)}</span>${chartBusy ? '<b>업데이트 중</b>' : ''}</p>`;
   if (PREVIEW) note += '<p class="cnote">미리보기라서 예시 기록으로 그렸어요.</p>';
   else if (!connected()) note += '<p class="cnote">이 폰에 있는 기록으로 그렸어요.</p>';
   else if (chartErr) note += `<p class="cwarn">${chartAll ? '시트에 연결하지 못해서 마지막으로 불러온 기록으로 그렸어요.' : '시트에 연결하지 못해서 이 폰에 있는 기록으로만 그렸어요.'}</p>`;
   ui.note.innerHTML = note;
   ui.content.innerHTML = '';
-  if (chartPrefs.table) { ui.content.appendChild(chartTable(withToday)); return; }
   FEED_METRICS.forEach((m) => ui.content.appendChild(trendCard(ctx, m)));
   ui.content.append(diaperCard(ctx), tempCard(tempCtx), foodCard(ctx), growthCard(ctx));
-  ui.content.appendChild(h('p', { class:'cfoot' }, '수유와 소변, 대변, 이유식은 하루가 다 끝난 어제까지 그려요. 체온과 해열제는 발열 기간(1차, 2차)별로 보여줘요.'));
+  ui.content.appendChild(h('p', { class:'cfoot' }, '수유와 소변, 대변, 이유식 그래프는 하루가 다 끝난 어제까지 그리고, 표에는 오늘도 넣어요. 체온과 해열제는 발열 기간(1차, 2차)별로 보여줘요. 카드마다 제목 옆 \'표로 보기\'로 표를 볼 수 있어요.'));
 }
 
 async function loadCharts() {
@@ -2692,12 +2815,10 @@ async function loadCharts() {
 function openCharts() {
   const body = h('div');
   const bar = h('div', { class:'cbar' });
-  const tableBtn = h('button', { class:'text-btn', type:'button' });
-  bar.append(seg(PERIODS, chartPrefs.period, (v) => { chartPrefs.period = v; saveChartPrefs(); paintCharts(); }), tableBtn);
+  bar.append(seg(PERIODS, chartPrefs.period, (v) => { chartPrefs.period = v; saveChartPrefs(); paintCharts(); }));   // 표는 카드마다(1.14.0)
   const note = h('div'), content = h('div');
   body.append(bar, note, content);
-  tableBtn.addEventListener('click', () => { chartPrefs.table = !chartPrefs.table; saveChartPrefs(); paintCharts(); });
-  chartUI = { body, note, content, tableBtn, w:0 };
+  chartUI = { body, note, content, w:0 };
   openSheet({ title:'그래프', iconName:'chart', color:'feed', body, tall:true, onClose:() => { chartUI = null; } });
   loadCharts();
   paintCharts();
