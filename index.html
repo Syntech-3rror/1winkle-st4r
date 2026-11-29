@@ -575,6 +575,17 @@ span.chip{display:inline-flex;align-items:center}
 .direct .field-label{margin:0;white-space:nowrap}
 .direct .num-input{flex:1}
 .direct .num-input input::placeholder{font-size:20px}
+/* 더하기 빼기 칸(1.14.2): 치는 동안 칸 안에 '= 85', '직접 입력' 자리에 −, + 단추(칸 너비는 그대로) */
+.direct > .field-label,.direct > .ops{min-width:74px}
+.direct > .ops{display:none;gap:6px;flex:none}
+.direct:has(.num-input.typing) > .ops{display:flex}
+.direct:has(.num-input.typing) > .field-label{display:none}
+.op{width:34px;height:34px;border-radius:17px;display:flex;align-items:center;justify-content:center;background:var(--surface-2);font-family:"Nunito",var(--font);font-size:22px;font-weight:800;line-height:1}
+.op:active{background:var(--lamp-soft)}
+.num-input .calc-res{flex:none;font-family:"Nunito",var(--font);font-weight:800;font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.num-input .calc-res i{font-style:normal;font-weight:700;color:var(--muted);margin-right:4px}
+.num-input .calc-res.bad{color:var(--danger)}
+@media (max-width:340px){.num-input .calc-res:not([hidden]) + .unit{display:none}}
 
 .memo-toggle{margin-top:16px;height:36px;color:var(--muted);font-size:14px;text-decoration:underline;text-underline-offset:4px}
 textarea.memo{display:block;width:100%;margin-top:14px;border:0;border-radius:16px;background:var(--surface-2);padding:12px 14px;resize:none;outline:none;line-height:1.45;min-height:72px}
@@ -724,7 +735,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.14.1';
+const VERSION = '1.14.2';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -1735,24 +1746,77 @@ function levelRow(options, value, color, onPick) {
   return row;
 }
 
-function numberField({ mode, unit, placeholder, value, decimals, huge, onInput, transform }) {
-  const box = h('div', { class:`num-input${huge ? ' huge' : ''}` });
-  const input = h('input', { type:'text', inputmode:mode === 'int' ? 'numeric' : 'decimal', pattern:mode === 'int' ? '[0-9]*' : null, enterkeyhint:'done', autocomplete:'off', placeholder:placeholder || '', 'aria-label':unit || '숫자' });
+/* 더하기 빼기(1.14.2): calc 칸에 140-55처럼 치면 85. 숫자와 +, -만 받음.
+   calcVal은 끝까지 친 식만 값으로(140-는 null), calcPart는 끝의 +, -를 빼고 계산(젖병 그림용) */
+const calcVal = (s) => (/^\d+([+-]\d+)*$/.test(s || '') ? s.match(/[+-]?\d+/g).reduce((a, x) => a + Number(x), 0) : null);
+const calcPart = (s) => calcVal(String(s || '').replace(/[+-]$/, '')) || 0;
+
+/* calc: 정수 칸에서 더하기 빼기. 폰 키패드(특히 삼성 숫자 키패드)에 +, -가 없을 수 있어서 −, + 단추(ops)를 줌.
+   ops는 부르는 쪽이 칸 옆에 붙임(수유는 '직접 입력' 자리, 치는 동안만 보임). 치는 동안 칸 안에 '= 85',
+   칸을 벗어나거나 완료를 누르면 85로 바꿈(1보다 작으면 식 그대로 둬서 저장할 때 막힘).
+   calcBase: 빈칸에서 +나 -부터 치면 그 값부터 시작(수유는 휠 값, 140-) */
+function numberField({ mode, unit, placeholder, value, decimals, huge, onInput, transform, calc, calcBase }) {
+  const box = h('div', { class:`num-input${huge ? ' huge' : ''}${calc ? ' calc' : ''}` });
+  const input = h('input', { type:'text', inputmode:mode === 'int' ? 'numeric' : 'decimal', pattern:mode === 'int' && !calc ? '[0-9]*' : null, enterkeyhint:'done', autocomplete:'off', placeholder:placeholder || '', 'aria-label':unit || '숫자' });
   input.value = value == null ? '' : String(value);
   const u = h('span', { class:'unit' }, esc(unit || ''));
-  box.appendChild(input); box.appendChild(u);
+  const res = calc ? h('span', { class:'calc-res', 'aria-live':'polite' }) : null;
+  box.appendChild(input); if (res) box.appendChild(res); box.appendChild(u);
+  let last = input.value;
+  const showRes = (s) => {
+    if (!res) return;
+    const v = /[+-]/.test(s) ? calcVal(s) : null;
+    res.hidden = v == null;
+    res.classList.toggle('bad', v != null && v < 1);
+    res.innerHTML = v == null ? '' : `<i>=</i>${v}`;
+  };
+  showRes(input.value);
   input.addEventListener('input', () => {
-    let s = input.value.replace(/,/g, '.').replace(mode === 'int' ? /[^0-9]/g : /[^0-9.]/g, '');
-    if (mode !== 'int') {
-      const i = s.indexOf('.');
-      if (i >= 0) s = s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '').slice(0, decimals == null ? 2 : decimals);
+    let s;
+    if (calc) {
+      s = input.value.replace(/＋/g, '+').replace(/[－−–—]/g, '-').replace(/[^0-9+-]/g, '');
+      if (!last && /^[+-]/.test(s)) { const b = calcBase ? calcBase() : 0; s = b ? `${b}${s}` : s.replace(/^[+-]+/, ''); }
+      s = s.replace(/[+-]+(?=[+-])/g, '');   // 기호를 연달아 치면 마지막 것만
+    } else {
+      s = input.value.replace(/,/g, '.').replace(mode === 'int' ? /[^0-9]/g : /[^0-9.]/g, '');
+      if (mode !== 'int') {
+        const i = s.indexOf('.');
+        if (i >= 0) s = s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, '').slice(0, decimals == null ? 2 : decimals);
+      }
     }
     if (transform) s = transform(s);
     if (s !== input.value) input.value = s;
+    last = s; showRes(s);
     onInput && onInput(s);
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
-  return { el:box, input, unitEl:u };
+  let ops = null;
+  if (calc) {
+    let tt = 0;
+    input.addEventListener('focus', () => { clearTimeout(tt); box.classList.add('typing'); });
+    input.addEventListener('blur', () => {
+      clearTimeout(tt);
+      tt = setTimeout(() => { if (document.activeElement !== input) box.classList.remove('typing'); }, 150);
+      const v = /[+-]/.test(input.value) ? calcVal(input.value) : null;
+      if (v == null || v < 1) return;
+      input.value = String(v); last = input.value; showRes(input.value);
+      onInput && onInput(input.value);
+    });
+    ops = h('span', { class:'ops' });
+    [['-', '−', '빼기'], ['+', '+', '더하기']].forEach(([op, txt, name]) => {
+      const b = h('button', { class:'op', type:'button', 'aria-label':name }, txt);
+      b.addEventListener('mousedown', (e) => e.preventDefault());   // 눌러도 칸에서 커서가 안 빠지게(키패드가 안 닫힘)
+      b.addEventListener('click', () => {
+        const on = document.activeElement === input, n = input.value.length;
+        input.setRangeText(op, on ? input.selectionStart : n, on ? input.selectionEnd : n, 'end');
+        input.dispatchEvent(new Event('input'));
+        if (!on) { input.focus(); const e = input.value.length; input.setSelectionRange(e, e); }
+      });
+      ops.appendChild(b);
+    });
+  }
+  const set = (v) => { input.value = v == null ? '' : String(v); last = input.value; showRes(input.value); };
+  return { el:box, input, unitEl:u, set, ops };
 }
 
 /* 휠: opts.item 칸 높이(기본 56), opts.band 띠 글자(기본 'ml', ''이면 띠 없음), opts.label, opts.cls */
@@ -1879,24 +1943,27 @@ function openRecord(type, existing, opt) {
     const top = h('div', { class:'feed-top' });
     const bottle = bottleSvg();
     let wh;
-    const directField = numberField({ mode:'int', unit:'ml', placeholder:'예: 125', value:direct, onInput:(s) => {
-      direct = s; wh.dim(!!s); bottle.set(s ? Number(s) : wh.value); err.textContent = '';
+    // 직접 입력은 더하기 빼기가 됨(1.14.2): 140-55 → 85. 빈칸에서 −나 +를 누르면 휠 값부터(140-)
+    const directField = numberField({ mode:'int', unit:'ml', placeholder:'예: 140-55', value:direct, calc:true, calcBase:() => wh.value, onInput:(s) => {
+      direct = s; wh.dim(!!s); bottle.set(s ? calcPart(s) : wh.value); err.textContent = '';
     } });
-    directField.input.maxLength = 3;
+    directField.input.maxLength = 12;
     wh = wheel(FEED_PRESETS, startVal, (v, user) => {
-      if (user && direct) { direct = ''; directField.input.value = ''; }
-      wh.dim(!!direct); bottle.set(direct ? Number(direct) : v); err.textContent = '';
+      if (user && direct) { direct = ''; directField.set(''); }
+      wh.dim(!!direct); bottle.set(direct ? calcPart(direct) : v); err.textContent = '';
     });
     top.appendChild(bottle.el); top.appendChild(wh.el);
     field.appendChild(top);
     const dRow = h('div', { class:'direct' });
     dRow.appendChild(h('span', { class:'field-label' }, '직접 입력'));
+    dRow.appendChild(directField.ops);   // 치는 동안 '직접 입력' 자리에 −, +
     dRow.appendChild(directField.el);
     field.appendChild(dRow);
     body.appendChild(field);
-    afterMount = () => { wh.mount(); wh.dim(!!direct); bottle.set(direct ? Number(direct) : wh.value); };
+    afterMount = () => { wh.mount(); wh.dim(!!direct); bottle.set(direct ? calcPart(direct) : wh.value); };
     validate = () => {
-      const v = direct ? Number(direct) : wh.value;
+      if (/^[+-]|[+-]$/.test(direct)) { err.textContent = '빼거나 더할 숫자를 마저 넣어 주세요.'; return false; }
+      const v = direct ? calcVal(direct) : wh.value;
       if (!v || v < 1 || v > 400) { err.textContent = '먹은 양을 1에서 400ml 사이로 넣어 주세요.'; return false; }
       st.amount = v; st.unit = 'ml'; return true;
     };
