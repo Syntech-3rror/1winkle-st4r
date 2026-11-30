@@ -556,6 +556,14 @@ span.chip{display:inline-flex;align-items:center}
 .num-input input{flex:1;min-width:0;width:100%;border:0;background:transparent;outline:none;padding:0;font-family:"Nunito",var(--font);font-weight:800;font-size:28px;font-variant-numeric:tabular-nums}
 .num-input input::placeholder{color:var(--muted);opacity:.45;font-weight:700}
 .num-input .unit{color:var(--muted);font-size:17px;flex:none}
+.food-rows{display:flex;flex-direction:column;gap:8px}
+.food-row{display:flex;align-items:center;gap:12px}
+.food-row .food-name{flex:1;min-width:0;font-size:17px;overflow-wrap:anywhere}
+.food-row .num-input{flex:none;width:132px;padding:6px 14px}
+.food-row .num-input input{font-size:24px;text-align:right}
+.food-total{margin:10px 4px 0;text-align:right;font-size:15px;color:var(--muted)}
+.food-total b{font-family:"Nunito",var(--font);font-weight:800;font-size:22px;color:var(--ink);margin:0 2px 0 6px}
+.food-sum{color:var(--muted);white-space:nowrap}
 .num-input.huge{padding:10px 18px}
 .num-input.huge input{font-size:46px;text-align:center}
 
@@ -737,7 +745,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.14.4';
+const VERSION = '1.15.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -911,6 +919,28 @@ function fmt(n, dec) {
   const v = Number(n);
   return Number.isInteger(v) ? String(v) : v.toFixed(dec).replace(/0+$/, '').replace(/\.$/, '');
 }
+/* 이유식 메뉴별 g(1.15.0): 약이름 칸에 '미음 20g, 애호박 10g'처럼 메뉴마다 g을 붙여 적고, 양 칸은 합계.
+   연결 코드는 약이름을 40자까지만 받아서 길면 '미음20g,애호박10g'처럼 붙여 씀. g이 없는 예전 기록('미음, 애호박')도 그대로 읽음 */
+function foodParts(name) {
+  return String(name || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const m = /^(.+?)\s*(\d{1,4})g$/.exec(x);
+    return m ? { n:m[1].trim(), g:Number(m[2]) } : { n:x, g:null };
+  });
+}
+const FOOD_NAME_MAX = 40;
+function foodJoin(parts) {
+  const long = parts.map((p) => (p.g ? `${p.n} ${p.g}g` : p.n)).join(', ');
+  return long.length <= FOOD_NAME_MAX ? long : parts.map((p) => (p.g ? `${p.n}${p.g}g` : p.n)).join(',');
+}
+// 보여 줄 글: 메뉴별 g이 있으면 '미음 20g, 애호박 10g 합 30g'(하나면 '소고기 10g'), 없으면 예전처럼 '미음, 애호박 10g'
+function foodShow(name, total, html) {
+  const ps = foodParts(name), t = Number(total) > 0 ? fmt(total, 0) : '';
+  const num = (v) => (html ? `<span class="num">${esc(String(v))}</span>` : String(v)), tx = (v) => (html ? esc(v) : v);
+  if (!ps.some((q) => q.g != null)) return `${tx(ps.map((q) => q.n).join(', ') || (html ? '' : '이유식'))}${t ? ` ${num(t)}g` : ''}`;
+  const body = ps.map((q) => `${tx(q.n)}${q.g != null ? ` ${num(q.g)}g` : ''}`).join(', ');
+  if (ps.length < 2 || !t) return body;
+  return html ? `${body} <span class="food-sum">합 ${num(t)}g</span>` : `${body} (합 ${t}g)`;
+}
 const feverTone = (name) => (/빨강|빨간/.test(name || '') ? 'red' : /파랑|파란/.test(name || '') ? 'blue' : '');
 const medDot = (name) => { const t = feverTone(name); return t ? `<i class="mdot ${t}" aria-hidden="true"></i>` : ''; };
 const tempClass = (v) => (Number(v) >= 38 ? 'hot' : Number(v) >= 37.5 ? 'warm' : '');
@@ -934,7 +964,7 @@ function describe(r) {
     case '투약': return { html:`${medDot(r.name)}${esc(r.name || '약')}${hasAmount(r) ? ` <span class="num">${esc(fmt(r.amount, 2))}</span>${esc(r.unit || 'ml')}` : ''}` };
     case '토': return { html:esc(r.level || '') };
     case '증상': return { html:`${esc(r.name || '')}${r.level ? ` ${esc(r.level)}` : ''}` };
-    case '이유식': return { html:`${esc(r.name || '')}${hasAmount(r) ? ` <span class="num">${esc(fmt(r.amount, 0))}</span>g` : ''}` };
+    case '이유식': return { html:foodShow(r.name, hasAmount(r) ? r.amount : 0, true) };
     case '체중': return { html:`<span class="num">${esc(fmt(r.amount, 2))}</span>kg` };
     case '키': return { html:`<span class="num">${esc(fmt(r.amount, 1))}</span>cm` };
     case '발열': return { html:`${feverNo(r)}차 발열 ${r.level === '끝' ? '끝' : '시작'}`, cls:'fever-mark' };
@@ -2138,7 +2168,24 @@ function openRecord(type, existing, opt) {
     const editBtn = h('button', { class:'text-btn', type:'button' }, '메뉴 편집');
     head.appendChild(editBtn);
     f.appendChild(head);
-    let picked = mealPick || String(st.name || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const oldParts = foodParts(st.name);
+    let picked = mealPick || oldParts.map((q) => q.n);
+    // 메뉴별 g(1.15.0). 고칠 때: 적혀 있는 g, 메뉴별 g이 없던 기록은 하나면 전체 양, 여럿이면 똑같이 나눔(남는 건 첫 메뉴).
+    // 새로 고른 메뉴: 그 메뉴를 지난번에 먹인 양, 없으면 10g
+    const grams = new Map();
+    if (existing) {
+      if (oldParts.some((q) => q.g != null)) oldParts.forEach((q) => grams.set(q.n, q.g != null ? String(q.g) : ''));
+      else if (hasAmount(st) && Number(st.amount) > 0 && oldParts.length) {
+        const tot = Math.round(Number(st.amount)), each = Math.floor(tot / oldParts.length);
+        oldParts.forEach((q, i) => grams.set(q.n, String(i ? each : tot - each * (oldParts.length - 1))));
+      }
+    }
+    const lastG = (n) => {
+      const hit = Object.values(records).filter((r) => r.type === '이유식' && r.id !== st.id).sort(byTimeDesc)
+        .map((r) => foodParts(r.name).find((q) => q.n === n && q.g != null)).find(Boolean);
+      return hit ? String(hit.g) : '10';
+    };
+    let drawRows = () => {};
     let editing = false;
     const chipsEl = h('div', { class:'chips' });
     const addRow = h('div', { class:'add-row' });
@@ -2154,9 +2201,9 @@ function openRecord(type, existing, opt) {
           `${esc(n)}${editing ? '<span class="x" aria-hidden="true">×</span>' : ''}`);
         if (editing) b.setAttribute('aria-label', `${n} 메뉴에서 지우기`);
         b.addEventListener('click', () => {
-          if (editing) { setFoods(foodList.filter((x) => x !== n)); picked = picked.filter((x) => x !== n); drawFoods(); return; }
+          if (editing) { setFoods(foodList.filter((x) => x !== n)); picked = picked.filter((x) => x !== n); drawFoods(); drawRows(); return; }
           picked = picked.includes(n) ? picked.filter((x) => x !== n) : picked.concat(n);
-          err.textContent = ''; drawFoods();
+          err.textContent = ''; drawFoods(); drawRows();
         });
         chipsEl.appendChild(b);
       });
@@ -2174,27 +2221,62 @@ function openRecord(type, existing, opt) {
       if (!v) { addInput.focus(); return; }
       if (!foodList.includes(v)) setFoods(foodList.concat(v));
       if (!picked.includes(v)) picked = picked.concat(v);
-      addInput.value = ''; addRow.hidden = true; err.textContent = ''; drawFoods();
+      addInput.value = ''; addRow.hidden = true; err.textContent = ''; drawFoods(); drawRows();
     };
     addOk.addEventListener('click', addFood);
     addInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addFood(); } });
     editBtn.addEventListener('click', () => { editing = !editing; addRow.hidden = true; drawFoods(); });
     drawFoods();
     f.appendChild(chipsEl); f.appendChild(addRow);
-    f.appendChild(h('p', { class:'hint' }, '여러 개를 같이 고를 수 있어요. 메뉴 편집에서 지워도 지난 기록은 그대로예요.'));
+    f.appendChild(h('p', { class:'hint' }, '여러 개를 같이 고르면 메뉴마다 먹은 양을 따로 넣어요. 메뉴 편집에서 지워도 지난 기록은 그대로예요.'));
     const f2 = h('div', { class:'field' }); f2.appendChild(h('span', { class:'field-label' }, '먹은 양'));
     const prevFood = existing ? null : latestOf('이유식');
-    const startAmt = hasAmount(st) ? fmt(st.amount, 0) : (prevFood && hasAmount(prevFood) ? fmt(prevFood.amount, 0) : '');
+    // 메뉴를 안 고르면 예전처럼 전체 양 한 칸, 고르면 메뉴마다 한 줄과 합계
+    const startAmt = hasAmount(st) ? fmt(st.amount, 0) : (prevFood && hasAmount(prevFood) && !foodParts(prevFood.name).length ? fmt(prevFood.amount, 0) : '');
     const nf = numberField({ mode:'int', unit:'g', placeholder:'0', value:startAmt, onInput:(x) => { st._raw = x; err.textContent = ''; } });
     nf.input.maxLength = 4;
     st._raw = nf.input.value;
-    f2.appendChild(nf.el);
+    const rowsEl = h('div', { class:'food-rows' });
+    const sumEl = h('p', { class:'food-total', 'aria-live':'polite' });
+    const drawSum = () => {
+      const t = picked.reduce((a, n) => a + (Number(grams.get(n)) || 0), 0);
+      sumEl.innerHTML = picked.length > 1 ? `합계 <b class="num">${t}</b>g` : '';
+      sumEl.hidden = picked.length < 2;
+    };
+    drawRows = () => {
+      nf.el.hidden = picked.length > 0; rowsEl.hidden = !picked.length;
+      rowsEl.innerHTML = '';
+      picked.forEach((n) => {
+        if (!grams.has(n)) grams.set(n, lastG(n));
+        const row = h('label', { class:'food-row' });
+        row.appendChild(h('span', { class:'food-name' }, esc(n)));
+        const one = numberField({ mode:'int', unit:'g', placeholder:'0', value:grams.get(n), onInput:(x) => { grams.set(n, x); err.textContent = ''; drawSum(); } });
+        one.input.maxLength = 4; one.input.setAttribute('aria-label', `${n} g`);
+        row.appendChild(one.el); rowsEl.appendChild(row);
+      });
+      drawSum();
+    };
+    f2.appendChild(nf.el); f2.appendChild(rowsEl); f2.appendChild(sumEl);
+    drawRows();
     body.appendChild(f); body.appendChild(f2);
     validate = () => {
-      if (!picked.length && !st._raw) { err.textContent = '메뉴를 고르거나 먹은 양을 넣어 주세요.'; return false; }
-      if (st._raw) { const v = Number(st._raw); if (!v || v < 1 || v > 1000) { err.textContent = '먹은 양을 다시 확인해 주세요.'; return false; } st.amount = v; }
-      else st.amount = '';
-      st.name = picked.join(', '); st.unit = 'g'; return true;
+      if (!picked.length) {
+        if (!st._raw) { err.textContent = '메뉴를 고르거나 먹은 양을 넣어 주세요.'; return false; }
+        const v = Number(st._raw); if (!v || v < 1 || v > 1000) { err.textContent = '먹은 양을 다시 확인해 주세요.'; return false; }
+        st.amount = v; st.name = ''; st.unit = 'g'; return true;
+      }
+      const parts = [];
+      for (const n of picked) {
+        const raw = grams.get(n) || '';
+        if (raw === '') { parts.push({ n, g:null }); continue; }
+        const v = Number(raw); if (!v || v < 1 || v > 1000) { err.textContent = `${n} 양을 다시 확인해 주세요.`; return false; }
+        parts.push({ n, g:v });
+      }
+      const tot = parts.reduce((a, q) => a + (q.g || 0), 0);
+      if (tot > 1000) { err.textContent = '먹은 양을 다시 확인해 주세요.'; return false; }
+      const name = foodJoin(parts);
+      if (name.length > FOOD_NAME_MAX) { err.textContent = '메뉴가 많아서 한 번에 저장할 수 없어요. 두 번에 나눠 기록해 주세요.'; return false; }
+      st.amount = tot || ''; st.name = name; st.unit = 'g'; return true;
     };
   }
 
@@ -2676,14 +2758,14 @@ function diaperCard(ctx) {
 
 function foodCard(ctx) {
   const grams = Object.values(ctx.agg).some((a) => a.foodG > 0);
-  const what = (a) => a.foods.map((r) => `${r.name || '이유식'}${hasAmount(r) ? ` ${fmt(r.amount, 0)}g` : ''}`).join(', ');
+  const what = (a) => a.foods.map((r) => foodShow(r.name, hasAmount(r) ? r.amount : 0, false)).join(', ');
   return trendCard(ctx, {
     key:'food', title:'이유식', color:'cv-food', noSmooth:true, zero:true, int:true, H:140, empty:'이 기간에는 이유식 기록이 없어요.',
     pick:grams ? (a) => a.foodG : (a) => a.foodN, has:(a) => a.foodN > 0, unit:grams ? 'g' : '번', dec:grams ? 0 : 1, same:grams ? 3 : 0.3,
     avgLabel:'최근 7일, 먹은 날 평균', fmtY:(t) => nf(t),
     detail:what,
     tcols:[{ th:grams ? 'g' : '번', v:(a) => (grams && a.foodG ? nf(a.foodG) : `${a.foodN}번`) },
-      { th:'먹은 것', tx:true, wrap:true, v:(a) => a.foods.map((r) => esc(`${r.name || '이유식'}${hasAmount(r) ? ` ${fmt(r.amount, 0)}g` : ''}`)).join(', ') }],   // 줄이 바뀌어도 g는 메뉴 옆에
+      { th:'먹은 것', tx:true, wrap:true, v:(a) => a.foods.map((r) => esc(foodShow(r.name, hasAmount(r) ? r.amount : 0, false).replace(/ (\d+g)/g, ' $1'))).join(', ') }],   // 줄이 바뀌어도 g는 메뉴 옆에
   });
 }
 
@@ -3707,7 +3789,7 @@ function chipFoods(chip, names) {
   if (!found.some((f) => foodGroup(f) === 'grain') && /(미음|죽|밥)$/.test(c)) found.push('쌀');
   return found;
 }
-const recChips = (name) => String(name || '').split(',').map((x) => x.trim()).filter(Boolean);
+const recChips = (name) => foodParts(name).map((p) => p.n);   // 1.15.0: 메뉴 뒤에 붙은 g은 뗌
 function recFoods(name, names) {
   const out = [];
   recChips(name).forEach((ch) => chipFoods(ch, names).forEach((f) => { if (!out.includes(f)) out.push(f); }));
@@ -4333,7 +4415,7 @@ function openMealDay(d, backCal, reuse) {
     // 기록 목록: 이 폰에 있는 기록만 눌러서 고침. 없으면 foodLog 줄을 누를 수 없는 줄로
     const recs = eatenOn(d).list;
     if (recs.length) html += `<ul class="tl md-recs">${recs.map((r) => `<li><button class="item" type="button" data-rid="${esc(r.id)}" style="--c:var(--food)"><time><small>${ampm(r.time).ap}</small><span class="num">${ampm(r.time).hm}</span></time><span class="ico">${icon('bowl')}</span><span><span class="what">${describe(r).html}</span></span><span></span></button></li>`).join('')}</ul>`;
-    else if (dayRec) html += `<ul class="tl md-recs">${dayRec.recs.map((r) => `<li><div class="item static" style="--c:var(--food)"><time><small>${ampm(r.time).ap}</small><span class="num">${ampm(r.time).hm}</span></time><span class="ico">${icon('bowl')}</span><span><span class="what">${esc(r.name || '이유식')}${r.g ? ` <span class="num">${esc(fmt(r.g, 0))}</span>g` : ''}</span></span><span></span></div></li>`).join('')}</ul>`;
+    else if (dayRec) html += `<ul class="tl md-recs">${dayRec.recs.map((r) => `<li><div class="item static" style="--c:var(--food)"><time><small>${ampm(r.time).ap}</small><span class="num">${ampm(r.time).hm}</span></time><span class="ico">${icon('bowl')}</span><span><span class="what">${foodShow(r.name, r.g, true) || '이유식'}</span></span><span></span></div></li>`).join('')}</ul>`;
     const acts = [];
     if (d >= t) acts.push(`<button class="chip" type="button" data-act="rest" aria-pressed="${restOn(d)}">이날 새 재료 쉬기</button>`);
     const ate = d <= t && ps && ps.newFoods.length ? ps.newFoods[0].f : '';
