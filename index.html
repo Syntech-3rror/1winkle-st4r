@@ -468,6 +468,23 @@ span.chip{display:inline-flex;align-items:center}
 .add.main{background:var(--lamp-soft)}
 .add.sub{flex-direction:row;gap:6px;height:44px;border-radius:15px;font-size:13.5px;white-space:nowrap}
 .add.sub svg{width:20px;height:20px}
+.dock-sub .add.sub{gap:4px;padding:0 2px;letter-spacing:-.02em}
+@media (max-width:359px){.dock-sub{gap:6px}.dock-sub .add.sub{font-size:12px;gap:3px}.dock-sub .add.sub svg{width:17px;height:17px}}
+.add.sub.on{background:var(--lamp);color:var(--lamp-ink)}
+.add.sub.on svg{color:var(--lamp-ink)}
+.grow-last{float:right;font-size:13px;color:var(--muted)}
+.nz-min{display:flex;align-items:center;gap:8px}
+.nz-min .num-input{flex:1}
+.nz-min .num-input input{text-align:center}
+.nz-step{flex:none;width:64px;height:56px;text-align:center;border-radius:18px;background:var(--surface-2);font-size:16px;font-variant-numeric:tabular-nums}
+.nz-add{display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px}
+.nz-add .text-input{margin-top:0}
+.nz-add .chip{height:44px;background:var(--ink);color:var(--surface)}
+.nz-acts{display:flex;gap:16px}
+.nz-acts[hidden]{display:none}
+.nz-del{display:block;margin:10px 2px 0;font-size:13px;color:var(--muted);text-decoration:underline}
+.nz-state{margin:14px 2px 0;font-size:14px;color:var(--muted);min-height:20px}
+.nz-state b{color:var(--ink);font-weight:700}
 
 /* sheet */
 .backdrop{position:fixed;inset:0;z-index:20;background:rgba(8,12,24,.48);opacity:0;transition:opacity .2s}
@@ -745,7 +762,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.15.0';
+const VERSION = '1.16.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -780,6 +797,7 @@ const ICONS = {
   scale:'<rect x="3.5" y="4" width="17" height="16" rx="4"/><path d="M8.4 10.2a5 5 0 0 1 7.2 0"/><path d="M12 11.2l1.7-2.1"/>',
   ruler:'<path d="M3.8 15.6L15.6 3.8l4.6 4.6L8.4 20.2z"/><path d="M7.7 11.7l1.6 1.6M10.3 9.1l1.6 1.6M12.9 6.5l1.6 1.6"/>',
   bowl:'<path d="M3.2 11.5h17.6c0 4.6-3.9 8.3-8.8 8.3s-8.8-3.7-8.8-8.3z"/><path d="M8.5 21.2h7"/><path d="M13.6 11.2l4.6-7.6"/><path d="M7.4 8.6c0-1.1.9-1.3.9-2.4M10.6 8.6c0-1.1.9-1.3.9-2.4"/>',
+  wave:'<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
   gear:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   chart:'<path d="M4 20h16"/><path d="M7.5 16.5v-5M12 16.5V6.5M16.5 16.5v-8"/>',
   clock:'<circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l2.9 2"/>',
@@ -1295,18 +1313,24 @@ function feverSub(tone) {
 
 /* 아래 기록 버튼: 평소에는 체온 대신 이유식과 '발열 체크', 발열 중에는 체온 */
 const DOCKS = {
-  normal:{ main:['수유', '소변대변', '이유식', '투약'], sub:['증상', '체중', '키', '발열'] },
-  fever:{ main:['수유', '소변대변', '체온', '투약'], sub:['이유식', '증상', '체중', '키'] },
+  normal:{ main:['수유', '소변대변', '이유식', '투약'], sub:['증상', '키체중', '발열', '백색소음'] },
+  fever:{ main:['수유', '소변대변', '체온', '투약'], sub:['이유식', '증상', '키체중', '백색소음'] },
+};
+// 기록 종류가 아닌 버튼(1.16.0): 키/체중은 한 창에서 체중과 키를 같이 넣고 기록은 예전처럼 따로 저장, 백색소음은 소리 창
+const DOCK_EXTRA = {
+  '키체중': { label:'키/체중', color:'grow', icon:'scale' },
+  '백색소음': { label:'백색소음', color:'muted', icon:'wave' },
 };
 let dockSig = '';
 function renderDock() {
   const mode = activeFever() ? 'fever' : 'normal';
   if (mode === dockSig) return;
   dockSig = mode;
-  const btn = (t, cls) => { const m = META[t]; return `<button class="add${cls}" type="button" data-type="${t}" style="--c:var(--${m.color})">${icon(m.icon)}<span>${esc(m.label)}</span></button>`; };
+  const btn = (t, cls) => { const m = META[t] || DOCK_EXTRA[t]; return `<button class="add${cls}" type="button" data-type="${t}" style="--c:var(--${m.color})">${icon(m.icon)}<span>${esc(m.label)}</span></button>`; };
   const d = DOCKS[mode];
   $('#dock').dataset.mode = mode;
   $('#dock').innerHTML = `<div class="dock-main">${d.main.map((t, i) => btn(t, i === 0 ? ' main' : '')).join('')}</div><div class="dock-sub">${d.sub.map((t) => btn(t, ' sub')).join('')}</div>`;
+  paintNoiseDock();
 }
 
 /* '방금', '25분 전', '3시간 전', '3시간 5분 전', '2일 전' */
@@ -2383,6 +2407,320 @@ function openRecord(type, existing, opt) {
   openSheet({ title, iconName:m.icon, color:m.color, body, footer:foot, onClose:back, stack:!!back });
   if (afterMount) requestAnimationFrame(afterMount);
   if (focusTarget && !existing) { try { focusTarget.focus({ preventScroll:true }); } catch (e) { focusTarget.focus(); } }
+}
+
+/* ---------- 키/체중 한 창(1.16.0) ---------- */
+// 버튼은 하나, 기록은 예전처럼 체중과 키로 따로 저장(그래프, 표, 해열제 기준 체중이 그대로 읽음). 한쪽만 넣어도 됨.
+// 저장한 기록을 고칠 때는 예전처럼 체중 창, 키 창이 따로 열림
+function openGrowth() {
+  const now = new Date();
+  const st = { date:view === todayStr() ? dstr(now) : view, time:tstr(now), memo:'' };
+  const raw = { w:'', k:'' };
+  const body = h('div');
+  body.appendChild(whenBlock(st));
+  const err = h('p', { class:'err', role:'alert' });
+  const lastHtml = (type, unit, dec) => { const r = latestOf(type); return r && hasAmount(r) ? `<span class="grow-last">지난번 ${esc(fmt(r.amount, dec))}${unit} (${esc(md(r.date))})</span>` : ''; };
+  const f1 = h('div', { class:'field' }); f1.appendChild(h('span', { class:'field-label' }, `체중${lastHtml('체중', 'kg', 2)}`));
+  const nw = numberField({ mode:'dec', unit:'kg', placeholder:'7.85', value:'', decimals:2, onInput:(s) => { raw.w = s; err.textContent = ''; } });
+  f1.appendChild(nw.el);
+  f1.appendChild(h('p', { class:'hint' }, 'g으로 넣어도 돼요. 7850을 넣으면 7.85kg으로 저장해요.'));
+  const f2 = h('div', { class:'field' }); f2.appendChild(h('span', { class:'field-label' }, `키${lastHtml('키', 'cm', 1)}`));
+  const nk = numberField({ mode:'dec', unit:'cm', placeholder:'68.5', value:'', decimals:1, onInput:(s) => { raw.k = s; err.textContent = ''; } });
+  f2.appendChild(nk.el);
+  f2.appendChild(h('p', { class:'hint' }, '잰 것만 넣으면 돼요. 둘 다 넣으면 같은 시각에 따로 저장해요.'));
+  body.appendChild(f1); body.appendChild(f2);
+  body.appendChild(memoField(st));
+  body.appendChild(err);
+
+  const foot = h('footer', { class:'sheet-foot' });
+  const save = h('button', { class:'primary', type:'button' }, '저장');
+  save.addEventListener('click', () => {
+    const out = [];
+    if (raw.w) {
+      let v = Number(raw.w);
+      if (!isNaN(v) && v >= 1000 && v <= 30000) v = v / 1000;
+      if (isNaN(v) || v < 1 || v > 30) { err.textContent = '체중을 kg으로 다시 확인해 주세요. 예: 7.85'; return; }
+      out.push({ type:'체중', amount:Math.round(v * 100) / 100, unit:'kg' });
+    }
+    if (raw.k) {
+      const v = Number(raw.k);
+      if (isNaN(v) || v < 30 || v > 130) { err.textContent = '키를 cm으로 다시 확인해 주세요. 예: 68.5'; return; }
+      out.push({ type:'키', amount:Math.round(v * 10) / 10, unit:'cm' });
+    }
+    if (!out.length) { err.textContent = '체중이나 키 중 하나는 넣어 주세요.'; return; }
+    const recs = out.map((o) => {
+      const rec = normalize(Object.assign({ id:newId(), pee:'', poo:'', level:'', name:'', who:'' }, st, o));
+      rec.createdAt = '';
+      putRecord(rec);
+      return rec;
+    });
+    closeSheet(true);
+    const where = st.date !== view ? `${md(st.date)}에 ` : '';
+    toast(`${where}${recs.map(plain).join(', ')} 저장했어요`, { label:'되돌리기', run:() => recs.forEach((r) => removeRecord(r.id)) });
+  });
+  foot.appendChild(save);
+  openSheet({ title:'키/체중', iconName:'scale', color:'grow', body, footer:foot });
+  try { nw.input.focus({ preventScroll:true }); } catch (e) { nw.input.focus(); }
+}
+
+/* ---------- 백색소음(1.16.0) ---------- */
+// 내장 소리: 앱이 만든 소리 조각(16초, 이어 붙는 자리가 안 들리게 앞뒤를 겹침)을 <audio loop>로 틂. 화면을 꺼도 이어짐.
+// 유튜브: 붙여 넣은 링크를 유튜브 앱(없으면 브라우저)으로 엶. 재생과 끄기는 유튜브에서 하고 자동 꺼짐은 내장 소리에만 적용.
+// 고른 소리, 자동 꺼짐(분, 10분 단위, 0이면 계속), 유튜브 링크 목록(이름, 주소 최대 8개, 이름은 고칠 수 있음)과 고른 링크는 이 폰에 기억
+const NOISE_KINDS = [['white', '백색소음'], ['pink', '빗소리'], ['brown', '낮은 소리'], ['yt', '유튜브']];
+const NOISE_MAX_MIN = 720;
+const NOISE_YT_MAX = 8;
+const noisePref = Object.assign({ kind:'white', min:0, yts:[], ytSel:0 }, store.get('noise', {}));
+noisePref.yts = (Array.isArray(noisePref.yts) ? noisePref.yts : []).filter((y) => y && ytId(y.u)).slice(0, NOISE_YT_MAX).map((y) => ({ n:String(y.n || '유튜브').slice(0, 12), u:String(y.u) }));
+noisePref.ytSel = Math.max(0, Math.min(Number(noisePref.ytSel) || 0, noisePref.yts.length - 1));
+if (!NOISE_KINDS.some((k) => k[0] === noisePref.kind)) noisePref.kind = 'white';
+noisePref.min = noiseSnap(noisePref.min);
+const saveNoise = () => store.set('noise', noisePref);
+const noise = { on:false, kind:'', endAt:0, timer:0, audio:null, urls:{}, ui:null };
+
+function noiseSnap(v) {   // 10분 단위로 맞춤. 1~9분은 10분
+  const n = Math.round(Number(v) / 10) * 10;
+  if (!Number(v) || Number(v) < 0 || isNaN(n)) return 0;
+  return Math.min(NOISE_MAX_MIN, Math.max(10, n));
+}
+function ytId(url) {
+  const m = String(url || '').trim().match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([\w-]{11})/);
+  return m ? m[1] : '';
+}
+function noiseWav(kind) {
+  const rate = 32000, n = rate * 16, x = rate / 2, tot = n + x;
+  const a = new Float32Array(tot);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, br = 0;
+  for (let i = 0; i < tot; i++) {
+    const w = Math.random() * 2 - 1;
+    if (kind === 'pink') {
+      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+      b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+      a[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+    } else if (kind === 'brown') { br = (br + 0.02 * w) / 1.02; a[i] = br; }
+    else a[i] = w;
+  }
+  // 끝 0.5초를 앞 0.5초에 겹쳐서 되돌아갈 때 끊기는 소리가 없게
+  for (let i = 0; i < x; i++) { const t = i / x; a[i] = a[i] * Math.sqrt(t) + a[n + i] * Math.sqrt(1 - t); }
+  let peak = 0;
+  for (let i = 0; i < n; i++) { const v = Math.abs(a[i]); if (v > peak) peak = v; }
+  const gain = (kind === 'white' ? 0.35 : 0.8) / (peak || 1);
+  const buf = new ArrayBuffer(44 + n * 2), dv = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); str(36, 'data'); dv.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, a[i] * gain)) * 32767, true);
+  return URL.createObjectURL(new Blob([buf], { type:'audio/wav' }));
+}
+function paintNoiseDock() {
+  const b = document.querySelector('#dock .add[data-type="백색소음"]');
+  if (b) { b.classList.toggle('on', noise.on); b.setAttribute('aria-pressed', String(noise.on)); }
+}
+function noiseLeftText() {
+  if (!noise.on) return '';
+  if (!noise.endAt) return '끌 때까지 계속 나와요';
+  const m = Math.max(1, Math.ceil((noise.endAt - Date.now()) / 60000));
+  return `${m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${m}분`} 뒤에 꺼져요`;
+}
+function noiseTick() {
+  if (!noise.on) return;
+  if (noise.endAt) {
+    const left = noise.endAt - Date.now();
+    if (left <= 0) { noiseStop(); return; }
+    if (noise.audio) noise.audio.volume = left < 10000 ? Math.max(0.05, left / 10000) : 1;   // 마지막 10초는 서서히 작게
+  }
+  if (noise.ui) noise.ui();
+}
+function noiseArm() {   // 자동 꺼짐 다시 맞춤(켤 때, 켜진 채로 분을 바꿀 때)
+  noise.endAt = noisePref.min ? Date.now() + noisePref.min * 60000 : 0;
+  if (noise.audio) noise.audio.volume = 1;
+  clearInterval(noise.timer);
+  noise.timer = setInterval(noiseTick, 1000);
+}
+function noiseStop() {
+  clearInterval(noise.timer); noise.timer = 0;
+  noise.on = false; noise.endAt = 0;
+  if (noise.audio) { try { noise.audio.pause(); } catch (e) {} noise.audio.volume = 1; }
+  try { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'none'; } catch (e) {}
+  paintNoiseDock();
+  if (noise.ui) noise.ui();
+}
+// 켜기. 안 되면 이유(문구)를 돌려줌
+function noiseStart() {
+  const kind = noisePref.kind;
+  if (kind === 'yt') return '';
+  {
+    if (!noise.audio) {
+      noise.audio = new Audio(); noise.audio.loop = true; noise.audio.preload = 'auto';
+      // 다른 앱, 이어폰, 알림 창에서 멈추면 꺼진 것으로
+      noise.audio.addEventListener('pause', () => { if (noise.on) noiseStop(); });
+      noise.audio.addEventListener('timeupdate', noiseTick);   // 화면이 꺼져 타이머가 느려져도 자동 꺼짐이 맞게
+    }
+    noise.on = false;   // 소리를 바꾸는 동안의 pause를 꺼짐으로 보지 않게
+    if (!noise.urls[kind]) noise.urls[kind] = noiseWav(kind);
+    noise.audio.src = noise.urls[kind];
+    noise.audio.volume = 1;
+    const p = noise.audio.play();
+    if (p && p.catch) p.catch(() => { noiseStop(); toast('소리를 켜지 못했어요. 한 번 더 눌러 주세요.'); });
+    try {
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({ title:(NOISE_KINDS.find((k) => k[0] === kind) || [])[1] || '백색소음', artist:'반짝이' });
+        navigator.mediaSession.playbackState = 'playing';
+        navigator.mediaSession.setActionHandler('pause', noiseStop);
+        navigator.mediaSession.setActionHandler('stop', noiseStop);
+      }
+    } catch (e) {}
+  }
+  noise.on = true; noise.kind = kind;
+  noiseArm();
+  paintNoiseDock();
+  if (noise.ui) noise.ui();
+  return '';
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) noiseTick(); });
+
+function openNoise() {
+  const body = h('div');
+  const err = h('p', { class:'err', role:'alert' });
+  const f1 = h('div', { class:'field' }); f1.appendChild(h('span', { class:'field-label' }, '소리'));
+  const label = (k) => (NOISE_KINDS.find((x) => x[0] === k) || [])[1];
+  // 유튜브 링크는 여러 개를 이름과 함께 저장해 두고 칩으로 고름(이 폰에 기억)
+  const ytF = h('div', { class:'field' });
+  ytF.appendChild(h('span', { class:'field-label' }, '유튜브 링크'));
+  const ytChips = h('div', { class:'chips' });
+  const ytAdd = h('div', { class:'nz-add' });
+  const ytName = h('input', { class:'text-input', maxlength:'12', autocomplete:'off', placeholder:'이름 (선택)', 'aria-label':'링크 이름' });
+  const ytIn = h('input', { class:'text-input', type:'url', inputmode:'url', autocomplete:'off', autocapitalize:'off', spellcheck:'false', placeholder:'https://youtu.be/...', 'aria-label':'유튜브 링크' });
+  const ytOk = h('button', { class:'chip', type:'button' }, '목록에 추가');
+  ytAdd.appendChild(ytName); ytAdd.appendChild(ytIn); ytAdd.appendChild(ytOk);
+  const ytDel = h('button', { class:'nz-del', type:'button' }, '고른 링크 지우기');
+  // 이름 고치기: 고른 링크의 이름만 바꿈(주소는 그대로)
+  const ytRen = h('button', { class:'nz-del', type:'button' }, '이름 고치기');
+  const ytEdit = h('div', { class:'nz-add' });
+  const ytNew = h('input', { class:'text-input', maxlength:'12', autocomplete:'off', enterkeyhint:'done', placeholder:'새 이름', 'aria-label':'새 이름' });
+  const ytSave = h('button', { class:'chip', type:'button' }, '이름 저장');
+  ytEdit.appendChild(ytNew); ytEdit.appendChild(ytSave);
+  const ytActs = h('div', { class:'nz-acts' });
+  ytActs.appendChild(ytRen); ytActs.appendChild(ytDel);
+  let renaming = false;
+  ytRen.addEventListener('click', () => {
+    renaming = !renaming; adding = false; err.textContent = '';
+    drawYt();
+    if (renaming) { ytNew.value = noisePref.yts[noisePref.ytSel].n; ytNew.focus(); ytNew.select(); }
+  });
+  const doRename = () => {
+    const y = noisePref.yts[noisePref.ytSel], n = ytNew.value.trim();
+    if (!y) return;
+    if (!n) { err.textContent = '이름을 넣어 주세요.'; return; }
+    if (noisePref.yts.some((o) => o !== y && o.n === n)) { err.textContent = '같은 이름이 이미 있어요.'; return; }
+    y.n = n; saveNoise(); renaming = false; err.textContent = ''; drawYt();
+  };
+  ytSave.addEventListener('click', doRename);
+  ytNew.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doRename(); } });
+  let adding = !noisePref.yts.length;
+  const drawYt = () => {
+    ytChips.innerHTML = '';
+    noisePref.yts.forEach((y, i) => {
+      const c = h('button', { class:'chip', type:'button', 'aria-pressed':String(i === noisePref.ytSel) }, esc(y.n));
+      c.addEventListener('click', () => { noisePref.ytSel = i; saveNoise(); err.textContent = ''; renaming = false; drawYt(); });
+      ytChips.appendChild(c);
+    });
+    if (noisePref.yts.length < NOISE_YT_MAX) {
+      const plus = h('button', { class:'chip', type:'button', 'aria-pressed':String(adding) }, '+ 추가');
+      plus.addEventListener('click', () => { adding = !adding; renaming = false; drawYt(); if (adding) ytIn.focus(); });
+      ytChips.appendChild(plus);
+    } else adding = false;
+    ytAdd.hidden = !adding;
+    const has = !!noisePref.yts[noisePref.ytSel];
+    if (!has) renaming = false;
+    ytActs.hidden = !has; ytEdit.hidden = !renaming;
+    ytRen.textContent = renaming ? '이름 고치기 닫기' : '이름 고치기';
+  };
+  ytOk.addEventListener('click', () => {
+    const id = ytId(ytIn.value);
+    if (!id) { err.textContent = '유튜브 링크를 붙여 넣어 주세요. 예: https://youtu.be/...'; return; }
+    const dup = noisePref.yts.findIndex((y) => ytId(y.u) === id);
+    if (dup >= 0) { noisePref.ytSel = dup; err.textContent = '이미 목록에 있는 링크예요.'; }
+    else {
+      let n = ytName.value.trim();
+      if (!n) { let k = noisePref.yts.length + 1; while (noisePref.yts.some((y) => y.n === `유튜브 ${k}`)) k++; n = `유튜브 ${k}`; }
+      noisePref.yts.push({ n, u:`https://www.youtube.com/watch?v=${id}` });
+      noisePref.ytSel = noisePref.yts.length - 1;
+      err.textContent = '';
+    }
+    saveNoise(); ytName.value = ''; ytIn.value = ''; adding = false; drawYt();
+  });
+  ytDel.addEventListener('click', () => {
+    const i = noisePref.ytSel, old = noisePref.yts[i];
+    if (!old) return;
+    noisePref.yts.splice(i, 1);
+    noisePref.ytSel = Math.max(0, Math.min(i, noisePref.yts.length - 1));
+    if (!noisePref.yts.length) adding = true;
+    renaming = false; saveNoise(); drawYt();
+    toast(`${old.n} 링크를 지웠어요`, { label:'되돌리기', run:() => { noisePref.yts.splice(i, 0, old); noisePref.ytSel = i; saveNoise(); if (noise.ui) noise.ui(); } });
+  });
+  ytF.appendChild(ytChips); ytF.appendChild(ytAdd); ytF.appendChild(ytActs); ytF.appendChild(ytEdit);
+  ytF.appendChild(h('p', { class:'hint' }, '링크를 고르고 아래 버튼을 누르면 유튜브 앱에서 바로 틀어요. 끄기와 자동 꺼짐은 유튜브에서 해야 하고, 화면을 꺼도 나오게 하려면 유튜브 프리미엄이 필요해요.'));
+  f1.appendChild(chipRow(NOISE_KINDS.map((k) => k[1]), label(noisePref.kind), (v) => {
+    noisePref.kind = (NOISE_KINDS.find((x) => x[1] === v) || NOISE_KINDS[0])[0]; saveNoise();
+    err.textContent = '';
+    if (noise.on) { if (noisePref.kind === 'yt') noiseStop(); else noiseStart(); }   // 켜진 채로 바꾸면 바로 그 소리로, 유튜브를 고르면 내장 소리는 끔
+    paint();
+  }).el);
+
+  // 자동 꺼짐: 숫자를 직접 넣거나 −10, +10. 10분 단위로 맞추고 이 폰에 기억
+  const f2 = h('div', { class:'field' }); f2.appendChild(h('span', { class:'field-label' }, '자동 꺼짐'));
+  const row = h('div', { class:'nz-min' });
+  const setMin = (v, fill) => {
+    const m = noiseSnap(v);
+    const changed = m !== noisePref.min;
+    noisePref.min = m; saveNoise();
+    if (fill) nf.input.value = m ? String(m) : '';
+    if (changed && noise.on) noiseArm();
+    paint();
+  };
+  const nf = numberField({ mode:'int', unit:'분', placeholder:'계속', value:noisePref.min ? String(noisePref.min) : '', onInput:() => { err.textContent = ''; } });
+  nf.input.maxLength = 3;
+  nf.input.addEventListener('blur', () => setMin(nf.input.value, true));   // 25 → 30처럼 10분 단위로
+  const step = (d, txt, name) => {
+    const b = h('button', { class:'nz-step', type:'button', 'aria-label':name }, txt);
+    b.addEventListener('click', () => { const cur = noiseSnap(nf.input.value); setMin(Math.max(0, cur + d), true); });
+    return b;
+  };
+  row.appendChild(step(-10, '−10', '10분 줄이기')); row.appendChild(nf.el); row.appendChild(step(10, '+10', '10분 늘리기'));
+  f2.appendChild(row);
+  f2.appendChild(h('p', { class:'hint' }, '분을 10분 단위로 넣어요. 25를 넣으면 30분이 돼요. 비워 두면 끌 때까지 계속 나와요.'));
+
+  const state = h('p', { class:'nz-state', 'aria-live':'polite' });
+  body.appendChild(f1); body.appendChild(ytF); body.appendChild(f2); body.appendChild(state); body.appendChild(err);
+  const foot = h('footer', { class:'sheet-foot' });
+  const go = h('button', { class:'primary', type:'button' });
+  go.addEventListener('click', () => {
+    err.textContent = '';
+    if (noisePref.kind === 'yt') {
+      if (adding && ytId(ytIn.value)) ytOk.click();   // 칸에 넣어 둔 링크는 목록에 추가하고 바로 틂
+      const id = ytId((noisePref.yts[noisePref.ytSel] || {}).u);
+      if (!id) { err.textContent = '유튜브 링크를 붙여 넣고 목록에 추가해 주세요. 예: https://youtu.be/...'; return; }
+      if (noise.on) noiseStop();
+      const a = h('a', { href:`https://www.youtube.com/watch?v=${id}`, target:'_blank', rel:'noopener' });   // 폰에서는 유튜브 앱이 열림
+      document.body.appendChild(a); a.click(); a.remove();
+      return;
+    }
+    if (noise.on) { noiseStop(); return; }
+    setMin(nf.input.value, true);
+    const e = noiseStart();
+    if (e) err.textContent = e;
+  });
+  foot.appendChild(go);
+  function paint() {
+    const yt = noisePref.kind === 'yt';
+    ytF.hidden = !yt; f2.hidden = yt; drawYt();
+    go.textContent = yt ? '유튜브 앱에서 틀기' : noise.on ? '끄기' : '켜기';
+    state.innerHTML = noise.on ? `<b>${esc(label(noise.kind))}</b> 나오는 중, ${esc(noiseLeftText())}` : '';
+  }
+  paint();
+  noise.ui = paint;
+  openSheet({ title:'백색소음', iconName:'wave', color:'muted', body, footer:foot, onClose:() => { if (noise.ui === paint) noise.ui = null; } });
 }
 
 /* ---------- 그래프 ---------- */
@@ -6032,7 +6370,7 @@ function boot() {
   $('#chartBtn').addEventListener('click', openCharts);
   $('#prevDay').innerHTML = icon('left');
   $('#nextDay').innerHTML = icon('right');
-  $('#dock').addEventListener('click', (e) => { const b = e.target.closest('.add'); if (b) openRecord(b.dataset.type); });
+  $('#dock').addEventListener('click', (e) => { const b = e.target.closest('.add'); if (!b) return; const t = b.dataset.type; if (t === '키체중') openGrowth(); else if (t === '백색소음') openNoise(); else openRecord(t); });
   $('#fever').addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b) return;
