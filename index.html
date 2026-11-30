@@ -568,6 +568,7 @@ span.chip{display:inline-flex;align-items:center}
 .wheel-band{position:absolute;z-index:0;left:0;right:0;top:var(--it,56px);height:var(--it,56px);border-radius:16px;background:var(--lamp-soft);display:flex;align-items:center;justify-content:flex-end;padding-right:16px;color:var(--muted);font-size:17px}
 .wheel{position:relative;z-index:1;height:calc(var(--it,56px) * 3);overflow-y:auto;overflow-x:hidden;scroll-snap-type:y mandatory;scrollbar-width:none;overscroll-behavior:contain;-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 30%,#000 70%,transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 30%,#000 70%,transparent 100%);outline:none}
 .wheel::-webkit-scrollbar{display:none}
+.wheel.drag{touch-action:none;scroll-snap-type:none}
 .wheel-pad{height:var(--it,56px)}
 .wheel-item{height:var(--it,56px);display:flex;align-items:center;justify-content:center;scroll-snap-align:center;font-family:"Nunito",var(--font);font-weight:800;font-size:34px;font-variant-numeric:tabular-nums;transform:scale(calc(1 - var(--d,0) * .22));opacity:calc(1 - var(--d,0) * .55);cursor:pointer;user-select:none;-webkit-user-select:none}
 .wheel:focus-visible + .wheel-band{box-shadow:inset 0 0 0 2px var(--lamp)}
@@ -736,7 +737,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.14.3';
+const VERSION = '1.14.4';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -1826,7 +1827,9 @@ function numberField({ mode, unit, placeholder, value, decimals, huge, onInput, 
   return { el:box, input, unitEl:u, set, ops };
 }
 
-/* 휠: opts.item 칸 높이(기본 56), opts.band 띠 글자(기본 'ml', ''이면 띠 없음), opts.label, opts.cls */
+/* 휠: opts.item 칸 높이(기본 56), opts.band 띠 글자(기본 'ml', ''이면 띠 없음), opts.label, opts.cls
+   opts.drag: 손가락 끌기와 미끄러짐을 직접 처리(시간 휠). 브라우저 스크롤 애니메이션을 안 써서 옆 휠이 도는 중에도 바로 돌릴 수 있음
+   opts.onLive(지금 값, 직전 값): 도는 중에 가운데 칸이 바뀔 때마다 부름 */
 function wheel(values, initial, onChange, opts) {
   const o = opts || {};
   const ITEM = o.item || 56;
@@ -1851,28 +1854,97 @@ function wheel(values, initial, onChange, opts) {
     idx = i;
     paint();
     onChange(values[idx], changed);
+    // 끌기 휠은 스냅이 없어서(마우스 휠, 끌다 멈춤) 멈춘 자리가 칸 사이면 가까운 칸으로 맞춤
+    if (o.drag && !held && !anim && Math.abs(el.scrollTop - idx * ITEM) > 0.5) glide(idx * ITEM);
   };
+  const MAXTOP = (values.length - 1) * ITEM;
+  let anim = 0, held = false, live = idx;
+  const stopGlide = () => { cancelAnimationFrame(anim); anim = 0; };
+  const glide = (to) => {
+    stopGlide();
+    const from = el.scrollTop, t0 = performance.now(), dur = Math.min(420, 150 + Math.abs(to - from) * 1.1);
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / dur);
+      el.scrollTop = from + (to - from) * (1 - Math.pow(1 - k, 3));
+      anim = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    anim = requestAnimationFrame(step);
+  };
+  const go = (i) => { if (o.drag) glide(i * ITEM); else el.scrollTo({ top:i * ITEM, behavior:'smooth' }); };
   el.addEventListener('scroll', () => {
     cancelAnimationFrame(raf); raf = requestAnimationFrame(paint);
     clearTimeout(settleTimer); settleTimer = setTimeout(settle, 90);
+    if (o.onLive && el.clientHeight) {
+      const i = Math.max(0, Math.min(values.length - 1, Math.round(el.scrollTop / ITEM)));
+      if (i !== live) { const was = live; live = i; o.onLive(values[i], values[was]); }
+    }
   }, { passive:true });
-  items.forEach((it, i) => it.addEventListener('click', () => {
-    if (i === idx) onChange(values[idx], true);
-    el.scrollTo({ top:i * ITEM, behavior:'smooth' });
+  let doneAt = -1e9;   // 끌기 휠: 누름과 끌기를 pointerup에서 끝낸 시각. 바로 뒤따라오는 click은 또 처리하지 않음
+  const choose = (i) => { if (i === idx) onChange(values[idx], true); go(i); };
+  items.forEach((it, i) => it.addEventListener('click', (e) => {
+    if (o.drag && e.timeStamp - doneAt < 700) return;
+    choose(i);
   }));
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
     e.preventDefault();
     const ni = Math.max(0, Math.min(values.length - 1, idx + (e.key === 'ArrowDown' ? 1 : -1)));
-    el.scrollTo({ top:ni * ITEM, behavior:'smooth' });
+    go(ni);
   });
+  if (o.drag) {
+    el.classList.add('drag');
+    // 칸 누름도 click을 기다리지 않고 여기서 처리함: 옆 휠을 튕긴 직후의 누름은 브라우저가 click을 안 보내기도 해서
+    let pid = null, y0 = 0, top0 = 0, moved = false, lastY = 0, lastT = 0, vel = 0, downItem = -1;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      stopGlide();
+      pid = e.pointerId; held = true; moved = false;
+      downItem = items.indexOf(e.target.closest('.wheel-item'));
+      y0 = lastY = e.clientY; top0 = el.scrollTop; lastT = e.timeStamp; vel = 0;
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pid) return;
+      const dy = e.clientY - y0;
+      if (!moved) {
+        if (Math.abs(dy) < 5) return;
+        moved = true;
+        try { el.setPointerCapture(pid); } catch (err) { /* 이미 끝난 포인터 */ }
+      }
+      const dt = e.timeStamp - lastT;
+      if (dt > 0) { vel = 0.6 * vel + 0.4 * ((lastY - e.clientY) / dt); lastY = e.clientY; lastT = e.timeStamp; }
+      el.scrollTop = Math.max(0, Math.min(MAXTOP, top0 - dy));
+    });
+    const end = (e) => {
+      if (e.pointerId !== pid) return;
+      pid = null; held = false; doneAt = e.timeStamp;
+      if (!moved && e.type === 'pointerup' && downItem >= 0) return choose(downItem);
+      if (!moved || e.timeStamp - lastT > 80) vel = 0;   // 안 끌었거나 멈췄다 뗌
+      const to = Math.max(0, Math.min(values.length - 1, Math.round((el.scrollTop + vel * 160) / ITEM)));
+      glide(to * ITEM);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
   return {
     el:wrap,
-    mount() { el.scrollTop = idx * ITEM; paint(); },
+    mount() { live = idx; el.scrollTop = idx * ITEM; paint(); },
     get value() { return values[idx]; },
+    // 값을 코드로 바꿈(오전/오후 자동 넘김). 바로 반영하고 휠은 그 칸으로 미끄러짐
+    set(v) {
+      const i = values.indexOf(v);
+      if (i < 0 || i === idx) return;
+      idx = i; go(i); onChange(values[idx], true);
+    },
     dim(on) { wrap.classList.toggle('off', !!on); },
   };
 }
+// 시 휠이 12로 들어가면 오후, 12에서 나오면 오전으로 오전/오후 휠을 같이 넘김(시 휠의 opts.onLive로 씀)
+const apFollow = (getAp) => (now, was) => {
+  const ap = getAp();
+  if (!ap) return;
+  if (now === '12' && was !== '12') ap.set('오후');
+  else if (was === '12' && now !== '12') ap.set('오전');
+};
 
 function bottleSvg() {
   const box = h('div', { class:'bottle', 'aria-hidden':'true' });
@@ -3357,9 +3429,9 @@ function openEventSheet(existing, date, back) {
   const tw = h('div', { class:'twheel' });
   tw.appendChild(h('div', { class:'tband', 'aria-hidden':'true' }));
   const onWheel = (v, changed) => { if (changed) touched = true; };
-  const wAp = wheel(['오전', '오후'], sh < 12 ? '오전' : '오후', onWheel, { item:48, band:'', label:'오전 오후', cls:'ap' });
-  const wH = wheel(Array.from({ length:12 }, (_, i) => String(i + 1)), String(sh % 12 === 0 ? 12 : sh % 12), onWheel, { item:48, band:'', label:'시' });
-  const wM = wheel(EV_MINS, pad(sm), onWheel, { item:48, band:'', label:'분' });
+  const wAp = wheel(['오전', '오후'], sh < 12 ? '오전' : '오후', onWheel, { item:48, band:'', label:'오전 오후', cls:'ap', drag:true });
+  const wH = wheel(Array.from({ length:12 }, (_, i) => String(i + 1)), String(sh % 12 === 0 ? 12 : sh % 12), onWheel, { item:48, band:'', label:'시', drag:true, onLive:apFollow(() => wAp) });
+  const wM = wheel(EV_MINS, pad(sm), onWheel, { item:48, band:'', label:'분', drag:true });
   tw.appendChild(wAp.el); tw.appendChild(wH.el); tw.appendChild(h('span', { class:'colon', 'aria-hidden':'true' }, ':')); tw.appendChild(wM.el);
   tw.hidden = allDay;
   f3.appendChild(tw);
@@ -4505,9 +4577,9 @@ function hmWheelField(label, hm, onChange, tag) {
   box.appendChild(h('div', { class:'tband', 'aria-hidden':'true' }));
   const on = (v, c) => { if (c) onChange(`${pad((Number(w.h.value) % 12) + (w.ap.value === '오후' ? 12 : 0))}:${w.m.value}`); };
   const w = {
-    ap:wheel(['오전', '오후'], hh < 12 ? '오전' : '오후', on, { item:48, band:'', label:`${label} 오전 오후`, cls:'ap' }),
-    h:wheel(Array.from({ length:12 }, (_, i) => String(i + 1)), String(hh % 12 === 0 ? 12 : hh % 12), on, { item:48, band:'', label:`${label} 시` }),
-    m:wheel(EV_MINS, pad(Math.round(mm / 10) * 10 % 60), on, { item:48, band:'', label:`${label} 분` }),
+    ap:wheel(['오전', '오후'], hh < 12 ? '오전' : '오후', on, { item:48, band:'', label:`${label} 오전 오후`, cls:'ap', drag:true }),
+    h:wheel(Array.from({ length:12 }, (_, i) => String(i + 1)), String(hh % 12 === 0 ? 12 : hh % 12), on, { item:48, band:'', label:`${label} 시`, drag:true, onLive:apFollow(() => w.ap) }),
+    m:wheel(EV_MINS, pad(Math.round(mm / 10) * 10 % 60), on, { item:48, band:'', label:`${label} 분`, drag:true }),
   };
   box.appendChild(w.ap.el); box.appendChild(w.h.el); box.appendChild(h('span', { class:'colon', 'aria-hidden':'true' }, ':')); box.appendChild(w.m.el);
   wrap.appendChild(box);
@@ -5698,9 +5770,9 @@ function openSettings(first) {
     box.appendChild(h('div', { class:'tband', 'aria-hidden':'true' }));
     const onCh = () => { ttDraft[key] = `${pad((Number(w.h.value) % 12) + (w.ap.value === '오후' ? 12 : 0))}:${w.m.value}`; ttChanged(); };
     const w = {
-      ap:wheel(['오전', '오후'], hh < 12 ? '오전' : '오후', (v, c) => { if (c) onCh(); }, { item:48, band:'', label:`${label} 오전 오후`, cls:'ap' }),
-      h:wheel(Array.from({ length:12 }, (_, i) => String(i + 1)), String(hh % 12 === 0 ? 12 : hh % 12), (v, c) => { if (c) onCh(); }, { item:48, band:'', label:`${label} 시` }),
-      m:wheel(EV_MINS, pad(Math.round(mm / 10) * 10 % 60), (v, c) => { if (c) onCh(); }, { item:48, band:'', label:`${label} 분` }),
+      ap:wheel(['오전', '오후'], hh < 12 ? '오전' : '오후', (v, c) => { if (c) onCh(); }, { item:48, band:'', label:`${label} 오전 오후`, cls:'ap', drag:true }),
+      h:wheel(Array.from({ length:12 }, (_, i) => String(i + 1)), String(hh % 12 === 0 ? 12 : hh % 12), (v, c) => { if (c) onCh(); }, { item:48, band:'', label:`${label} 시`, drag:true, onLive:apFollow(() => w.ap) }),
+      m:wheel(EV_MINS, pad(Math.round(mm / 10) * 10 % 60), (v, c) => { if (c) onCh(); }, { item:48, band:'', label:`${label} 분`, drag:true }),
     };
     box.appendChild(w.ap.el); box.appendChild(w.h.el); box.appendChild(h('span', { class:'colon', 'aria-hidden':'true' }, ':')); box.appendChild(w.m.el);
     wrap.appendChild(box);
