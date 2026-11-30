@@ -762,7 +762,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.16.0';
+const VERSION = '1.16.1';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -2466,7 +2466,7 @@ function openGrowth() {
 /* ---------- 백색소음(1.16.0) ---------- */
 // 내장 소리: 앱이 만든 소리 조각(16초, 이어 붙는 자리가 안 들리게 앞뒤를 겹침)을 <audio loop>로 틂. 화면을 꺼도 이어짐.
 // 유튜브: 붙여 넣은 링크를 유튜브 앱(없으면 브라우저)으로 엶. 재생과 끄기는 유튜브에서 하고 자동 꺼짐은 내장 소리에만 적용.
-// 고른 소리, 자동 꺼짐(분, 10분 단위, 0이면 계속), 유튜브 링크 목록(이름, 주소 최대 8개, 이름은 고칠 수 있음)과 고른 링크는 이 폰에 기억
+// 고른 소리, 자동 꺼짐(분, 10분 단위, 0이면 계속), 유튜브 링크 목록(이름, 주소 최대 8개, 이름과 주소는 수정할 수 있음)과 고른 링크는 이 폰에 기억
 const NOISE_KINDS = [['white', '백색소음'], ['pink', '빗소리'], ['brown', '낮은 소리'], ['yt', '유튜브']];
 const NOISE_MAX_MIN = 720;
 const NOISE_YT_MAX = 8;
@@ -2593,30 +2593,34 @@ function openNoise() {
   const ytIn = h('input', { class:'text-input', type:'url', inputmode:'url', autocomplete:'off', autocapitalize:'off', spellcheck:'false', placeholder:'https://youtu.be/...', 'aria-label':'유튜브 링크' });
   const ytOk = h('button', { class:'chip', type:'button' }, '목록에 추가');
   ytAdd.appendChild(ytName); ytAdd.appendChild(ytIn); ytAdd.appendChild(ytOk);
-  const ytDel = h('button', { class:'nz-del', type:'button' }, '고른 링크 지우기');
-  // 이름 고치기: 고른 링크의 이름만 바꿈(주소는 그대로)
-  const ytRen = h('button', { class:'nz-del', type:'button' }, '이름 고치기');
+  const ytDel = h('button', { class:'nz-del', type:'button' }, '삭제');
+  // 수정(1.16.1): 고른 링크의 이름과 주소를 바꿈
+  const ytRen = h('button', { class:'nz-del', type:'button' }, '수정');
   const ytEdit = h('div', { class:'nz-add' });
-  const ytNew = h('input', { class:'text-input', maxlength:'12', autocomplete:'off', enterkeyhint:'done', placeholder:'새 이름', 'aria-label':'새 이름' });
-  const ytSave = h('button', { class:'chip', type:'button' }, '이름 저장');
-  ytEdit.appendChild(ytNew); ytEdit.appendChild(ytSave);
+  const ytNew = h('input', { class:'text-input', maxlength:'12', autocomplete:'off', placeholder:'이름', 'aria-label':'이름' });
+  const ytUrl = h('input', { class:'text-input', type:'url', inputmode:'url', autocomplete:'off', autocapitalize:'off', spellcheck:'false', enterkeyhint:'done', placeholder:'https://youtu.be/...', 'aria-label':'유튜브 링크' });
+  const ytSave = h('button', { class:'chip', type:'button' }, '저장');
+  ytEdit.appendChild(ytNew); ytEdit.appendChild(ytUrl); ytEdit.appendChild(ytSave);
   const ytActs = h('div', { class:'nz-acts' });
   ytActs.appendChild(ytRen); ytActs.appendChild(ytDel);
   let renaming = false;
   ytRen.addEventListener('click', () => {
     renaming = !renaming; adding = false; err.textContent = '';
     drawYt();
-    if (renaming) { ytNew.value = noisePref.yts[noisePref.ytSel].n; ytNew.focus(); ytNew.select(); }
+    if (renaming) { const y = noisePref.yts[noisePref.ytSel]; ytNew.value = y.n; ytUrl.value = y.u; }
   });
   const doRename = () => {
-    const y = noisePref.yts[noisePref.ytSel], n = ytNew.value.trim();
+    const y = noisePref.yts[noisePref.ytSel], n = ytNew.value.trim(), id = ytId(ytUrl.value);
     if (!y) return;
     if (!n) { err.textContent = '이름을 넣어 주세요.'; return; }
     if (noisePref.yts.some((o) => o !== y && o.n === n)) { err.textContent = '같은 이름이 이미 있어요.'; return; }
-    y.n = n; saveNoise(); renaming = false; err.textContent = ''; drawYt();
+    if (!id) { err.textContent = '유튜브 링크를 다시 확인해 주세요. 예: https://youtu.be/...'; return; }
+    if (noisePref.yts.some((o) => o !== y && ytId(o.u) === id)) { err.textContent = '이미 목록에 있는 링크예요.'; return; }
+    y.n = n; y.u = `https://www.youtube.com/watch?v=${id}`;
+    saveNoise(); renaming = false; err.textContent = ''; drawYt();
   };
   ytSave.addEventListener('click', doRename);
-  ytNew.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doRename(); } });
+  [ytNew, ytUrl].forEach((el) => el.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doRename(); } }));
   let adding = !noisePref.yts.length;
   const drawYt = () => {
     ytChips.innerHTML = '';
@@ -2634,7 +2638,7 @@ function openNoise() {
     const has = !!noisePref.yts[noisePref.ytSel];
     if (!has) renaming = false;
     ytActs.hidden = !has; ytEdit.hidden = !renaming;
-    ytRen.textContent = renaming ? '이름 고치기 닫기' : '이름 고치기';
+    ytRen.textContent = renaming ? '수정 닫기' : '수정';
   };
   ytOk.addEventListener('click', () => {
     const id = ytId(ytIn.value);
