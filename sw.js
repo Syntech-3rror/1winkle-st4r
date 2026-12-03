@@ -1,5 +1,5 @@
 // 반짝이: 인터넷이 끊겨도 앱 화면이 열리도록 기본 파일을 저장해 둡니다.
-const CACHE = 'babylog-v1.19.0';
+const CACHE = 'babylog-v1.19.1';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
@@ -109,13 +109,13 @@ function eventText(list, babyName) {
 // 10분 전과 시작 { k:'pre'|'at', id, who, time, title, date }. 이 폰 주인이 받을 것만 옴
 const TODAY_TAG = 'babylog-today';
 const TODAY_ORDER = ['아기', '아빠', '엄마', '같이'];
-// '오늘 일정: 나윤이 1건, 아빠 2건, 가족 1건' (누구 몇 건까지만)
+// '오늘 일정: 아기 1건, 아빠 2건, 가족 1건' (누구 몇 건까지만)
 function todaySumText(it, babyName) {
   const n = it && it.n && typeof it.n === 'object' ? it.n : {};
   const parts = TODAY_ORDER.filter((w) => Number(n[w]) > 0).map((w) => `${evWho(w, babyName)} ${Number(n[w])}건`);
   return parts.length ? `오늘 일정: ${parts.join(', ')}` : '';
 }
-// '[나윤이 일정] 10분 뒤 10:00 소아과', '[나윤이 일정] 지금 10:00 소아과'
+// '[아기 일정] 10분 뒤 10:00 소아과', '[아기 일정] 지금 10:00 소아과'
 const todayStartText = (it, babyName) => `[${evWho(it.who, babyName)} 일정] ${it.k === 'pre' ? '10분 뒤' : '지금'} ${evHm(it.time)} ${it.title}`;
 // 같은 일정의 10분 전과 시작이 한꺼번에 오면 시작만. 일정마다 알림 하나(같은 일정은 덮어씀)
 function todayJobs(list, babyName, quiet) {
