@@ -669,6 +669,17 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 .swatch.dot{border-radius:50%}
 .swatch.line{width:14px;height:2px;border-radius:1px}
 .swatch.vline{width:0;height:13px;border-radius:0;border-left:1.5px dashed;background:none}
+.swatch.whoband{width:14px;background:var(--cv-grow);opacity:.22}
+.swatch.whomed{width:14px;height:0;border-radius:0;border-top:1.5px dashed var(--cv-grow);background:none}
+.chart .whoband{fill:var(--cv-grow);opacity:.13}
+.chart .whomed{fill:none;stroke:var(--cv-grow);stroke-width:1.5;stroke-dasharray:5 4;opacity:.8}
+.cmode{margin:12px 0 0}
+.readout.grow{height:68px}
+.readout.grow .rv{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.gtable td small{display:block;margin-top:1px;font-size:12px;line-height:1.3;color:var(--muted);font-family:var(--font);font-weight:400}
+.gtable tr.gap td:first-child{color:var(--muted)}
+.grow-trend{display:flex;justify-content:flex-end;margin:0 0 8px}
+.grow-trend .chip svg{width:18px;height:18px;margin-right:4px;vertical-align:-3px}
 .chart .dose{stroke-width:1.5;stroke-dasharray:4 3;opacity:.9}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 0;font-size:13px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}
@@ -762,7 +773,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.18.0';
+const VERSION = '1.19.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -821,7 +832,7 @@ const store = {
   set(k, v) { mem[k] = v; try { localStorage.setItem(KEY + k, JSON.stringify(v)); } catch (e) {} },
 };
 
-let cfg = Object.assign({ babyName:'', birth:'', who:'', apiUrl:'', code:'' }, store.get('config', {}));
+let cfg = Object.assign({ babyName:'', birth:'', sex:'', who:'', apiUrl:'', code:'' }, store.get('config', {}));
 
 /* ---------- 화면 테마: 화이트, 블랙, 시스템(폰 설정 따라감), 시간(1.7.0) ---------- */
 const THEME_LABELS = { light:'화이트', dark:'블랙', system:'시스템', time:'시간' };
@@ -2419,6 +2430,11 @@ function openGrowth() {
   const st = { date:view === todayStr() ? dstr(now) : view, time:tstr(now), memo:'' };
   const raw = { w:'', k:'' };
   const body = h('div');
+  const trend = h('div', { class:'grow-trend' });   // 추이 보기(1.19.0): 성장 화면을 이 창 위에 열고, 닫으면 이 창으로(넣던 값 그대로)
+  const tb = h('button', { class:'chip', type:'button' }, `${icon('chart')}추이 보기`);
+  tb.addEventListener('click', () => openCharts('grow-in'));
+  trend.appendChild(tb);
+  body.appendChild(trend);
   body.appendChild(whenBlock(st));
   const err = h('p', { class:'err', role:'alert' });
   const lastHtml = (type, unit, dec) => { const r = latestOf(type); return r && hasAmount(r) ? `<span class="grow-last">지난번 ${esc(fmt(r.amount, dec))}${unit} (${esc(md(r.date))})</span>` : ''; };
@@ -2783,8 +2799,9 @@ function openNoise() {
 
 /* ---------- 그래프 ---------- */
 const PERIODS = [['7', '7일'], ['30', '30일'], ['90', '90일'], ['all', '전체']];
-const chartPrefs = Object.assign({ period:'30', tables:{} }, store.get('chartPrefs', {}));
+const chartPrefs = Object.assign({ period:'30', tables:{}, grow:'all' }, store.get('chartPrefs', {}));
 if (!PERIODS.some((p) => p[0] === chartPrefs.period)) chartPrefs.period = '30';
+if (!['all', '30', 'month', 'week'].includes(chartPrefs.grow)) chartPrefs.grow = 'all';   // 성장 화면 기간 칩(1.19.0)
 // 표는 카드마다 따로 켜고 이 폰에 기억(1.14.0). 예전에 모든 카드를 한 표로 보던 설정(table)은 없앰
 if (!chartPrefs.tables || typeof chartPrefs.tables !== 'object' || Array.isArray(chartPrefs.tables)) chartPrefs.tables = {};
 delete chartPrefs.table;
@@ -3328,69 +3345,238 @@ function tempCard(ctx) {
   return sec;
 }
 
-function growthChart(W, list, unit, dec, minSpan) {
-  const t = todayStr();
-  let from = list[0].date;
-  if (daysBetween(from, t) < 13) from = addDays(t, -13);
-  const n = daysBetween(from, t) + 1;
-  const T = 18, B = 24, H = 156, PH = H - T - B, pw = W - CL - CR;
-  const vs = list.map((r) => Number(r.amount));
-  const pad = Math.max((Math.max(...vs) - Math.min(...vs)) * 0.15, minSpan / 2);
-  const tk = niceTicks(Math.min(...vs) - pad, Math.max(...vs) + pad, 3, unit === 'cm');
+/* ---------- 성장(1.19.0): 키와 체중 추이, WHO 기준 ---------- */
+// 그래프 화면 맨 위 '기록 | 성장'의 성장, 키/체중 창의 '추이 보기'로 엶. 체중 카드와 키 카드를 위아래로.
+// WHO 표: WHO Child Growth Standards 확장표(일 단위, cdn.who.int)의 나이별 체중(wfa)과 나이별 키(lhfa), 여아와 남아, 0~730일의 L, M, S.
+// 줄 하나가 L, M, S 한 열: '자리:첫 값,차이,차이,...'. 값마다 10^자리 정수로 바꿔 첫 값은 그대로, 다음부터 앞 값과의 차이를 36진수로(빈칸은 0).
+// '자리:값*'은 731일 모두 같은 값(키 표의 L은 모두 1). 앱을 열고 처음 쓸 때 풀어 둠. 인터넷 없이 됨
+const WHO_PACK = {
+  'wfa-girls':['4:3809,-fa,-4e,-37,-2n,-29,-21,-1u,-1q,-1m,-1i,-1f,-1d,-1c,-19,-18,-16,-15,-14,-12,-12,-11,-z,-z,-z,-x,-x,-w,-w,-v,-v,-u,-t,-u,-s,-s,-s,-s,-r,-q,-r,-q,-p,-q,-p,-o,-p,-o,-o,-n,-o,-n,-n,-m,-n,-m,-m,-l,-m,-l,-l,-l,-l,-k,-l,-k,-k,-j,-k,-k,-j,-j,-j,-j,-i,-j,-i,-j,-i,-i,-h,-i,-i,-h,-h,-h,-i,-g,-h,-h,-g,-h,-g,-g,-h,-g,-f,-g,-g,-g,-f,-f,-g,-f,-f,-f,-f,-f,-e,-f,-f,-e,-e,-f,-e,-e,-e,-e,-e,-e,-d,-e,-d,-e,-d,-e,-d,-d,-d,-d,-d,-d,-d,-d,-c,-d,-c,-d,-c,-d,-c,-c,-c,-c,-c,-c,-c,-c,-c,-c,-b,-c,-c,-b,-b,-c,-b,-b,-c,-b,-b,-b,-b,-b,-b,-b,-a,-b,-b,-a,-b,-b,-a,-b,-a,-a,-b,-a,-a,-a,-a,-a,-a,-a,-a,-a,-a,-a,-9,-a,-a,-9,-a,-a,-9,-9,-a,-9,-a,-9,-9,-9,-9,-a,-9,-9,-9,-9,-9,-8,-9,-9,-9,-9,-8,-9,-9,-8,-9,-8,-9,-8,-9,-8,-8,-9,-8,-8,-8,-8,-8,-9,-8,-8,-8,-8,-7,-8,-8,-8,-8,-8,-7,-8,-8,-7,-8,-7,-8,-7,-8,-7,-8,-7,-8,-7,-7,-7,-8,-7,-7,-7,-7,-7,-7,-7,-7,-7,-7,-7,-7,-7,-7,-7,-6,-7,-7,-7,-6,-7,-6,-7,-7,-6,-7,-6,-7,-6,-6,-7,-6,-6,-7,-6,-6,-6,-7,-6,-6,-6,-6,-6,-6,-6,-6,-6,-6,-6,-6,-6,-6,-6,-5,-6,-6,-6,-5,-6,-6,-5,-6,-6,-5,-6,-5,-6,-5,-6,-5,-6,-5,-5,-6,-5,-5,-6,-5,-5,-6,-5,-5,-5,-5,-5,-6,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-4,-5,-5,-5,-5,-5,-4,-5,-5,-5,-4,-5,-5,-4,-5,-5,-4,-5,-4,-5,-4,-5,-4,-5,-4,-5,-4,-5,-4,-4,-5,-4,-4,-5,-4,-4,-5,-4,-4,-4,-4,-5,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-3,-4,-4,-4,-4,-3,-4,-4,-4,-3,-4,-4,-3,-4,-4,-3,-4,-4,-3,-4,-3,-4,-3,-4,-3,-4,-3,-4,-3,-4,-3,-3,-4,-3,-4,-3,-3,-4,-3,-3,-3,-4,-3,-3,-3,-4,-3,-3,-3,-3,-4,-3,-3,-3,-3,-3,-3,-3,-3,-4,-3,-3,-3,-3,-3,-3,-3,-3,-2,-3,-3,-3,-3,-3,-3,-3,-3,-3,-2,-3,-3,-3,-3,-2,-3,-3,-3,-2,-3,-3,-3,-2,-3,-3,-2,-3,-3,-2,-3,-2,-3,-3,-2,-3,-2,-3,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-2,-3,-2,-3,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-2,-3,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-1,-2,-2,-1,-2,-2,-1,-2,-2,-1,-2,-2,-1,-2,-1,-2,-2,-1,-2,-1,-2,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-1,-2,-1,-2,-1,-2,-1,-1,-2,-1,-2,-1,-1,-2,-1,-1,-2,-1,-1,-2,-1,-1,-2,-1,-1,-2,-1,-1,-2,-1,-1,-2,-1,-1,-1,-2,-1,-1,-1,-2,-1,-1,-1,-2,-1,-1,-1,-1,-2,-1,-1,-1,-1,-2,-1,-1,-1,-1', '4:32322,-a5,43,5v,6r,7b,7q,81,8b,8k,8v,95,9g,9q,a0,aa,af,ak,an,an,ao,ao,an,al,aj,ah,af,ab,a9,a6,a3,9z,9w,9s,9o,9l,9i,9d,9b,96,94,90,8x,8t,8r,8n,8k,8h,8e,8b,87,85,82,7z,7w,7t,7r,7o,7m,7j,7h,7e,7d,7a,78,76,74,72,6z,6x,6w,6t,6s,6p,6n,6m,6k,6i,6g,6e,6d,6b,69,68,65,65,62,61,60,5y,5w,5w,5t,5s,5r,5q,5o,5m,5m,5k,5i,5h,5g,5f,5d,5c,5b,59,59,57,55,55,53,52,51,50,4y,4y,4w,4v,4u,4t,4s,4q,4q,4o,4o,4m,4m,4k,4j,4i,4i,4g,4f,4e,4d,4c,4b,4b,49,48,47,47,45,45,43,43,42,41,40,3z,3z,3x,3x,3w,3v,3v,3u,3t,3s,3r,3r,3q,3p,3p,3o,3n,3m,3m,3m,3k,3k,3j,3j,3i,3h,3h,3g,3g,3f,3e,3e,3e,3c,3c,3c,3b,3b,3a,39,39,38,38,38,37,36,36,35,35,34,34,34,33,32,33,31,31,31,30,30,30,2z,2z,2y,2y,2x,2x,2x,2w,2w,2v,2v,2v,2u,2u,2u,2t,2t,2s,2t,2r,2s,2r,2r,2q,2q,2q,2p,2p,2p,2o,2o,2o,2n,2n,2n,2n,2m,2m,2l,2l,2l,2l,2k,2k,2k,2j,2j,2j,2j,2i,2i,2i,2h,2i,2h,2g,2h,2g,2g,2g,2f,2f,2f,2f,2e,2f,2e,2d,2e,2d,2d,2d,2d,2d,2c,2c,2c,2b,2c,2b,2b,2b,2b,2b,2a,2a,2a,2a,2a,29,29,29,29,29,29,28,29,28,28,28,27,28,27,28,27,27,27,26,27,26,27,26,26,26,25,26,25,26,25,25,25,25,25,25,24,25,24,24,24,24,24,24,24,24,23,24,23,23,23,24,23,22,23,23,23,22,23,22,23,22,22,22,22,22,22,22,22,21,22,21,22,21,22,21,21,21,21,21,21,21,21,21,20,21,20,21,20,21,20,20,21,20,20,20,20,20,20,20,1z,20,20,20,1z,20,1z,20,1z,20,1z,1z,1z,20,1z,1z,1z,1z,1z,1z,1z,1z,1z,1z,1z,1y,1z,1z,1y,1z,1z,1y,1z,1y,1z,1y,1z,1y,1y,1z,1y,1y,1y,1y,1z,1y,1y,1y,1y,1y,1y,1y,1y,1y,1y,1x,1y,1y,1y,1y,1x,1y,1y,1y,1x,1y,1x,1y,1y,1x,1y,1x,1y,1x,1y,1x,1y,1x,1y,1x,1x,1y,1x,1x,1y,1x,1x,1y,1x,1x,1x,1y,1x,1x,1x,1x,1x,1y,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1x,1w,1x,1x,1x,1x,1w,1x,1x,1x,1w,1x,1x,1w,1x,1x,1w,1x,1w,1x,1w,1x,1x,1w,1x,1w,1x,1w,1w,1x,1w,1x,1w,1w,1x,1w,1x,1w,1w,1x,1w,1w,1x,1w,1w,1w,1x,1w,1w,1w,1x,1w,1w,1w,1w,1x,1w,1w,1w,1w,1w,1w,1x,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1w,1x,1w,1w,1w,1w,1w,1w,1x,1w,1w,1w,1w,1w,1x,1w,1w,1w,1w,1x,1w,1w,1w,1x,1w,1w,1w,1x,1w,1w,1x,1w,1w,1w,1x,1w,1w,1x,1w,1x,1w,1w,1x,1w,1x,1w,1w,1x,1w,1x,1w,1x,1w,1x,1w,1w,1x,1w,1x,1w,1x,1w,1x,1x,1w,1x,1w,1x,1w,1x,1w,1x,1x,1w,1x,1w,1x,1w,1x,1x,1w,1x,1x', '5:14171,bb,1n,k,1,-c,-k,-q,-v,-z,-10,-13,-13,-14,-15,-14,-15,-14,-15,-13,-14,-12,-13,-11,-11,-11,-z,-z,-z,-y,-x,-w,-w,-v,-u,-u,-t,-s,-s,-s,-q,-q,-q,-p,-p,-o,-n,-n,-m,-m,-m,-l,-k,-k,-k,-j,-j,-j,-i,-h,-i,-h,-g,-g,-g,-g,-f,-f,-f,-e,-e,-e,-d,-d,-d,-d,-c,-d,-c,-b,-c,-b,-b,-b,-b,-a,-a,-b,-9,-a,-a,-9,-9,-9,-9,-9,-9,-8,-8,-8,-8,-8,-8,-7,-8,-7,-7,-7,-7,-7,-7,-6,-7,-6,-6,-6,-6,-6,-6,-6,-5,-6,-5,-6,-5,-5,-5,-5,-5,-5,-5,-5,-4,-5,-4,-5,-4,-4,-4,-4,-4,-4,-4,-4,-4,-3,-4,-3,-4,-3,-3,-4,-3,-3,-3,-3,-3,-3,-3,-2,-3,-3,-2,-3,-2,-3,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-1,-2,-1,-2,-1,-1,-2,-1,-1,-1,-1,-2,-1,-1,-1,-1,,-1,-1,-1,-1,,-1,-1,,-1,,-1,,-1,,,-1,,,-1,,,,,,,-1,,,,1,,,,,,,1,,,,1,,,1,,,1,,1,,,1,,1,1,,1,,1,,1,1,,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,1,,1,1,1,,1,1,1,1,,1,1,1,1,1,,1,1,1,1,,1,1,1,1,1,,1,1,1,1,,1,1,1,1,,1,1,1,1,,1,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,,1,1,,1,1,,1,,1,1,,1,,1,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,,,1,,1,,1,,,1,,1,,,1,,,1,,,1,,,1,,,1,,,,1,,,1,,,,1,,,,,1,,,,,1,,,,,1,,,,,,1,,,,,,,1,,,,,,,,1,,,,,,,,,1,,,,,,,,,,1,,,,,,,,,,,1,,,,,,,,,,,1,,,,,,,,,,,1,,,,,,,,,1,,,,,,,,1,,,,,,,1,,,,,,,1,,,,,,1,,,,,,1,,,,,1,,,,,1,,,,,1,,,,1,,,,,1,,,,1,,,1,,,,1,,,,1,,,1,,,1,,,1,,,1,,,1,,,1,,,1,,,1,,1,,,1,,1,,,1,,1,,1,,1,,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,1,,1,,1,,1,,1,1,,1,,1,1,,1,,1,1,,1,,1,1,,1,1,,1,,1,1,,1,1,,1,1,,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,'],
+  'wfa-boys':['4:3487,-a0,-2q,-1y,-1k,-1c,-16,-11,-y,-v,-u,-r,-q,-o,-n,-n,-l,-k,-k,-j,-i,-i,-h,-h,-g,-g,-f,-f,-f,-e,-e,-d,-e,-d,-d,-d,-c,-c,-c,-c,-b,-c,-b,-b,-b,-b,-a,-b,-a,-a,-a,-a,-9,-a,-a,-9,-9,-9,-9,-9,-9,-9,-9,-8,-9,-8,-9,-8,-8,-8,-8,-8,-8,-8,-7,-8,-8,-7,-8,-7,-7,-8,-7,-7,-7,-7,-7,-7,-7,-7,-7,-7,-6,-7,-7,-6,-7,-6,-7,-6,-6,-7,-6,-6,-6,-6,-7,-6,-6,-6,-6,-6,-5,-6,-6,-6,-6,-5,-6,-6,-5,-6,-6,-5,-6,-5,-6,-5,-5,-6,-5,-6,-5,-5,-5,-6,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-5,-4,-5,-5,-5,-4,-5,-5,-4,-5,-5,-4,-5,-4,-5,-4,-5,-4,-5,-4,-5,-4,-5,-4,-4,-5,-4,-4,-5,-4,-4,-5,-4,-4,-4,-4,-5,-4,-4,-4,-4,-4,-4,-5,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-4,-3,-4,-4,-4,-4,-4,-4,-3,-4,-4,-4,-4,-3,-4,-4,-4,-3,-4,-4,-3,-4,-4,-3,-4,-4,-3,-4,-4,-3,-4,-3,-4,-3,-4,-4,-3,-4,-3,-4,-3,-4,-3,-4,-3,-3,-4,-3,-4,-3,-4,-3,-3,-4,-3,-3,-4,-3,-3,-4,-3,-3,-4,-3,-3,-4,-3,-3,-3,-4,-3,-3,-3,-4,-3,-3,-3,-3,-4,-3,-3,-3,-3,-3,-4,-3,-3,-3,-3,-3,-3,-3,-4,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-2,-3,-3,-3,-3,-3,-3,-3,-3,-2,-3,-3,-3,-3,-3,-2,-3,-3,-3,-3,-3,-2,-3,-3,-3,-3,-2,-3,-3,-3,-2,-3,-3,-3,-2,-3,-3,-2,-3,-3,-3,-2,-3,-3,-2,-3,-3,-2,-3,-3,-2,-3,-3,-2,-3,-3,-2,-3,-3,-2,-3,-2,-3,-3,-2,-3,-2,-3,-3,-2,-3,-2,-3,-2,-3,-2,-3,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-2,-3,-2,-3,-2,-3,-2,-2,-3,-2,-3,-2,-3,-2,-2,-3,-2,-3,-2,-2,-3,-2,-2,-3,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-2,-3,-2,-2,-3,-2,-2,-2,-3,-2,-2,-3,-2,-2,-2,-3,-2,-2,-2,-3,-2,-2,-2,-3,-2,-2,-2,-2,-3,-2,-2,-2,-3,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2', '4:33464,-82,5g,75,80,8k,8y,9a,9j,9u,a5,ai,av,b7,bk,bv,c1,c7,ca,cc,cc,cd,cb,cb,c9,c7,c5,c2,bz,bx,bt,bp,bl,bh,bd,b9,b4,b0,aw,as,an,aj,af,ab,a7,a3,9z,9v,9r,9o,9k,9g,9c,9a,95,92,8z,8v,8s,8p,8m,8j,8g,8d,8a,87,85,81,7z,7w,7t,7r,7o,7l,7j,7g,7e,7b,79,77,74,72,6z,6x,6v,6t,6r,6p,6m,6l,6i,6h,6f,6c,6b,69,67,66,63,62,60,5z,5w,5w,5t,5s,5r,5o,5o,5m,5k,5j,5h,5h,5e,5e,5c,5a,5a,58,56,56,54,53,52,51,4z,4y,4x,4w,4v,4u,4s,4s,4q,4p,4o,4n,4m,4l,4k,4j,4i,4h,4g,4f,4e,4d,4c,4b,4a,49,48,47,47,45,45,43,43,42,41,40,40,3y,3y,3x,3w,3w,3v,3u,3t,3s,3s,3r,3q,3q,3p,3o,3o,3m,3n,3l,3l,3l,3j,3j,3j,3h,3i,3g,3g,3f,3f,3e,3e,3c,3d,3c,3b,3a,3a,3a,39,38,38,38,37,36,36,35,35,34,34,34,33,32,32,32,31,30,30,30,2z,2z,2y,2y,2y,2x,2w,2x,2w,2v,2v,2v,2u,2u,2t,2t,2t,2t,2s,2r,2s,2r,2q,2r,2q,2p,2q,2p,2o,2p,2o,2n,2o,2n,2n,2m,2n,2m,2l,2m,2l,2l,2k,2l,2k,2k,2j,2k,2j,2i,2j,2i,2i,2i,2i,2h,2h,2h,2h,2g,2g,2g,2g,2g,2f,2f,2f,2e,2f,2e,2e,2e,2d,2e,2d,2d,2d,2d,2c,2c,2c,2c,2c,2b,2c,2b,2b,2b,2b,2a,2b,2a,2a,2a,2a,29,2a,29,29,29,29,29,28,29,28,28,28,28,28,28,27,28,27,27,27,27,27,27,26,27,26,26,27,26,25,26,26,25,26,25,25,26,25,25,24,25,25,24,25,24,24,25,24,24,23,24,24,24,23,24,23,23,23,23,23,23,23,23,22,23,23,22,22,22,23,22,22,22,21,22,22,21,22,22,21,21,21,22,21,21,21,21,21,20,21,21,20,21,20,21,20,20,21,20,20,20,20,20,20,20,1z,20,20,1z,20,1z,20,1z,20,1z,1z,1z,20,1z,1z,1z,1z,1z,1z,1y,1z,1z,1z,1y,1z,1y,1z,1y,1z,1y,1z,1y,1y,1y,1z,1y,1y,1y,1y,1y,1y,1y,1y,1y,1y,1y,1x,1y,1y,1y,1x,1y,1x,1y,1x,1y,1x,1y,1x,1y,1x,1x,1x,1y,1x,1x,1x,1x,1x,1y,1x,1x,1x,1w,1x,1x,1x,1x,1x,1w,1x,1x,1w,1x,1x,1w,1x,1w,1x,1w,1x,1w,1w,1x,1w,1w,1w,1x,1w,1w,1w,1w,1w,1x,1w,1w,1w,1w,1v,1w,1w,1w,1w,1w,1w,1v,1w,1w,1v,1w,1w,1v,1w,1w,1v,1w,1v,1w,1v,1w,1v,1v,1w,1v,1v,1w,1v,1v,1w,1v,1v,1v,1v,1v,1w,1v,1v,1v,1v,1v,1v,1v,1v,1v,1v,1v,1v,1v,1v,1v,1u,1v,1v,1v,1v,1v,1u,1v,1v,1v,1v,1u,1v,1v,1v,1u,1v,1v,1u,1v,1v,1u,1v,1v,1u,1v,1v,1u,1v,1v,1u,1v,1u,1v,1v,1u,1v,1u,1v,1u,1v,1u,1v,1u,1v,1u,1v,1u,1v,1u,1v,1u,1v,1u,1u,1v,1u,1v,1u,1u,1v,1u,1v,1u,1u,1v,1u,1u,1v,1u,1u,1v,1u,1u,1u,1v,1u,1u,1u,1v,1u,1u,1u,1v,1u,1u,1u,1u,1u,1v,1u,1u,1u,1u,1u,1u,1u,1v,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1u,1t,1u,1u,1u,1u,1u,1u,1t,1u,1u,1u,1t,1u,1u,1u,1t,1u,1u,1t,1u,1u,1t,1u,1u,1t,1u,1t,1u', '5:14602,2j,-h,-t,-10,-14,-17,-19,-1b,-1c,-1d,-1d,-1d,-1d,-1e,-1d,-1d,-1c,-1c,-1c,-1b,-1a,-1a,-1a,-19,-18,-18,-17,-16,-16,-16,-15,-14,-14,-13,-12,-12,-12,-11,-10,-10,-10,-y,-z,-y,-x,-x,-x,-w,-v,-v,-v,-u,-u,-u,-t,-s,-t,-s,-r,-r,-r,-q,-q,-q,-p,-p,-p,-o,-o,-o,-n,-n,-n,-m,-m,-m,-l,-l,-l,-k,-l,-j,-k,-j,-j,-j,-j,-i,-i,-h,-i,-h,-h,-g,-g,-h,-f,-g,-f,-f,-f,-f,-e,-e,-e,-e,-d,-d,-d,-d,-c,-d,-c,-c,-b,-c,-b,-b,-b,-b,-a,-b,-a,-a,-a,-9,-9,-a,-9,-9,-8,-9,-8,-8,-8,-8,-8,-8,-7,-7,-8,-7,-6,-7,-7,-6,-6,-7,-6,-6,-5,-6,-6,-5,-5,-6,-5,-5,-5,-4,-5,-4,-5,-4,-4,-5,-4,-4,-3,-4,-4,-3,-4,-3,-4,-3,-3,-3,-3,-3,-3,-3,-2,-3,-3,-2,-3,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-1,-2,-2,-1,-2,-2,-1,-1,-2,-1,-2,-1,-1,-1,-2,-1,-1,-1,-1,-1,-1,-1,-1,-1,,-1,-1,-1,,-1,-1,,-1,-1,,-1,,-1,,-1,,,-1,,-1,,,,-1,,,,,-1,,,,,,,,,,,,,,,,,,,,,1,,,,,1,,,,,1,,,1,,,,1,,,1,,1,,,1,,,1,,1,,,1,,1,,1,,1,,,1,,1,,1,,1,,1,,1,1,,1,,1,,1,,1,,1,1,,1,,1,1,,1,,1,1,,1,1,,1,,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,1,,1,1,1,1,1,,1,1,1,1,1,1,,1,1,1,1,1,1,1,,1,1,1,1,1,1,1,1,1,1,,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,2,1,1,1,1,2,1,1,1,1,2,1,1,1,1,2,1,1,1,2,1,1,1,2,1,1,1,2,1,1,2,1,1,1,2,1,1,2,1,1,2,1,1,2,1,1,2,1,1,2,1,1,2,1,2,1,1,2,1,2,1,1,2,1,2,1,1,2,1,2,1,2,1,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,1,2,2,1,2,1,2,1,2,1,2,2,1,2,1,2,2,1,2,1,2,2,1,2,1,2,2,1,2,1,2,2,1,2,2,1,2,2,1,2,2,1,2,2,1,2,2,1,2,2,1,2,2,2,1,2,2,1,2,2,1,2,2,2,1,2,2,2,1,2,2,2,1,2,2,2,1,2,2,2,1,2,2,2,1,2,2,2,2,1,2,2,2,2,1,2,2,2,2,1,2,2,2,2,1,2,2,2,2,2,1,2,2,2,2,2,1,2,2,2,2,2,2,1,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,1,2,2'],
+  'lhfa-girls':['0:1*', '4:491477,1ax,1aw,1ax,1ax,1ax,1aw,1ax,1ax,1ax,1ax,1aw,1ax,1ax,1ax,12m,12h,129,121,11t,11j,11a,110,10q,10g,106,zw,zm,zc,z3,yu,yl,yb,y1,xs,xj,x9,x0,wr,wh,w9,vz,vr,vj,va,v2,ut,uk,uc,u4,tw,tn,tg,t7,t0,sr,sk,sd,s4,ry,rr,rj,re,r7,r0,qu,qo,qi,qb,q5,pz,pt,pn,pi,pb,p5,p0,ou,op,oj,od,o8,o3,ny,ns,nn,ni,nc,n8,n3,my,mt,mo,mk,mg,ma,m7,m1,ly,lt,lo,lk,lg,lb,l7,l3,kz,kv,kq,km,ki,ke,ka,k6,k2,jx,ju,jq,jm,ji,je,jb,j6,j3,iz,iv,ir,io,ik,ih,id,i9,i6,i3,hz,hw,hs,hp,hn,hj,hf,hd,ha,h7,h3,h1,gy,gw,gs,gq,gm,gl,gh,gf,gd,ga,g7,g5,g3,g1,fy,fw,ft,fs,fp,fo,fl,fj,fi,ff,fd,fc,fa,f7,f7,f4,f3,f1,ez,ey,ew,eu,et,es,eq,eo,en,em,ek,ej,eh,eg,ef,ed,ec,eb,ea,e8,e7,e6,e4,e4,e2,e1,e0,dz,dy,dw,dw,dv,dt,dt,dr,dr,dp,dp,do,dm,dm,dl,dk,dj,di,dh,dg,dg,de,de,dd,dc,db,da,da,d9,d8,d7,d6,d6,d4,d4,d4,d2,d2,d1,d0,d0,cy,cz,cx,cx,cw,cv,cu,cu,cu,cs,cs,cr,cr,cq,cp,co,co,cn,cn,cm,cl,cl,ck,ck,cj,ci,ci,ch,cg,cg,cf,cf,ce,ce,cd,cc,cc,cc,cb,ca,c9,c9,c9,c8,c7,c7,c7,c5,c6,c4,c5,c3,c3,c3,c2,c1,c1,c0,c0,c0,by,bz,bx,by,bw,bw,bw,bv,bv,bu,bu,bt,bs,bs,bs,br,bq,bq,bq,bp,bo,bo,bo,bn,bm,bm,bm,bl,bl,bk,bj,bj,bj,bi,bi,bh,bg,bh,bf,bg,be,bf,bd,be,bd,bc,bc,bc,bb,ba,ba,ba,b9,b9,b8,b8,b8,b7,b6,b6,b6,b5,b5,b4,b4,b3,b3,b3,b2,b1,b2,b0,b1,b0,az,az,az,ay,ay,ax,ax,ax,aw,av,aw,au,av,au,at,at,at,at,ar,as,ar,ar,aq,aq,ap,ap,ap,ao,ao,an,an,an,am,am,al,al,al,ak,ak,aj,aj,aj,ai,ai,ah,ah,ah,ag,ag,af,af,af,ae,ae,ae,ad,ad,ac,ac,ac,ab,ab,ab,aa,aa,a9,a9,a9,a8,a8,a8,a7,a7,a7,a6,a6,a5,a5,a5,a5,a4,a4,a3,a3,a3,a2,a2,a2,a1,a1,a1,a0,a0,a0,9z,9z,9z,9z,9y,9x,9y,9x,9w,9x,9w,9w,9v,9v,9v,9u,9u,9u,9u,9t,9t,9s,9s,9s,9s,9r,9r,9r,9q,9q,9p,9q,9p,9o,9p,9o,9o,9n,9n,9n,9m,9n,9l,9m,9l,9l,9l,9k,9k,9k,9j,9j,9j,9j,9i,9i,9h,9i,9h,9g,9h,9g,9g,9f,9f,9f,9f,9e,9e,9e,9d,9e,9c,9d,9c,9c,9c,9b,9c,9a,9b,9a,9a,9a,99,9a,98,99,98,98,98,98,97,97,97,96,96,96,96,95,95,95,94,95,94,93,94,93,93,92,93,92,92,91,92,91,90,91,90,90,90,8z,90,8z,8y,8z,8y,8y,8y,8x,8x,8x,8x,8w,8w,8w,8w,8v,8v,8v,8v,8u,8u,8u,8u,8t,8t,8t,8s,8t,8s,8s,8r,8s,8r,8r,8q,8q,8q,8q,8q,8p,8p,8p,8p,8o,8o,8o,8n,8o,8n,8n,8m,8n,8m,8m,8l,8m,8l,8k,8l,8k,8l,8j,8k,8j,8j,8j,8j,8i,8j,8h,8i,8h,8i,8h,8g,8h,8g,8g,8f,8g,8f,8f,8f,8e,8f,8e,8d,8e,8d,8d,8d,8d,8c,8c,8c,8c,8b,8c,8b,8a,8b,8a,8a,8a,8a,89,89,89,89,88,88,88,88,88,87,87,87,87,86,87,86,85,86,85,86,84,85,85,84,84,84,83,84,83,83', '5:3790,-7,-7,-6,-7,-7,-7,-7,-7,-7,-6,-7,-7,-7,-7,-4,-3,-4,-3,-4,-3,-4,-3,-3,-3,-4,-3,-3,-3,-3,-3,-3,-2,-3,-3,-3,-2,-3,-3,-2,-3,-2,-3,-2,-3,-2,-2,-3,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-1,-2,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-1,-2,-1,-2,-1,-1,-2,-1,-1,-1,-2,-1,-1,-1,-1,-2,-1,-1,-1,-1,-1,-1,-1,-2,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,,-1,-1,-1,-1,-1,-1,-1,-1,,-1,-1,-1,-1,,-1,-1,-1,-1,,-1,-1,,-1,-1,,-1,-1,,-1,-1,,-1,-1,,-1,,-1,,-1,-1,,-1,,-1,,-1,,-1,,,-1,,-1,,-1,,,-1,,,-1,,-1,,,,-1,,,-1,,,-1,,,,,-1,,,,-1,,,,,,-1,,,,,,,,-1,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,1,,,,,,,,,1,,,,,,1,,,,,1,,,,,1,,,,,1,,,,1,,,1,,,,1,,,1,,,,1,,,1,,,1,,,1,,,1,,1,,,1,,,1,,1,,,1,,1,,,1,,1,,1,,,1,,1,,1,,1,,1,,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,,1,1,,1,,1,,1,,1,,1,1,,1,,1,,1,,1,1,,1,,1,,1,1,,1,,1,1,,1,,1,1,,1,,1,1,,1,,1,1,,1,1,,1,,1,1,,1,1,,1,1,,1,,1,1,,1,1,,1,1,,1,1,,1,1,,1,,1,1,,1,1,,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,,1,1,1,,1'],
+  'lhfa-boys':['0:1*', '4:498842,1cv,1cu,1cv,1cu,1cv,1cu,1cv,1cu,1cv,1cu,1cv,1cu,1cu,1cv,165,15y,15q,15h,158,14y,14o,14f,145,13u,13l,13b,132,12s,12j,129,11z,11o,11e,113,10t,10i,108,zx,zn,zd,z3,yt,yi,ya,xz,xp,xf,x6,wx,wn,we,w5,vw,vo,ve,v6,uy,uq,ui,uc,u5,tz,tt,tn,th,ta,t4,sy,sr,sl,se,s8,s2,rv,rp,ri,rc,r6,qz,qt,qn,qg,qa,q4,py,pr,pm,pf,p9,p3,oy,or,om,og,o9,o4,nz,ns,nn,nh,nb,n6,n0,mu,mp,mk,me,m8,m4,lx,lt,ln,li,ld,l7,l3,kx,ks,kn,ki,kd,k8,k4,jy,ju,jp,jk,jg,jc,j7,j2,iz,iu,iq,im,ij,ie,ia,i7,i2,hz,hw,hr,ho,hl,hh,he,ha,h7,h3,h1,gx,gu,gr,go,gk,gi,gf,gb,g9,g6,g3,g1,fx,fv,ft,fq,fn,fl,fi,fh,fd,fc,f9,f8,f5,f2,f1,ez,ex,ev,et,er,ep,en,em,ek,eh,eh,ee,ed,eb,ea,e7,e7,e4,e4,e1,e1,dz,dx,dw,dv,dt,ds,dr,dp,do,dn,dm,dl,dj,dj,dh,dg,df,de,de,dc,db,da,d9,d8,d7,d6,d6,d4,d3,d3,d2,d1,d0,cz,cz,cx,cx,cx,cv,cv,cu,ct,ct,cs,cs,cr,cq,cp,cp,co,co,cn,cm,cm,cl,ck,ck,cj,cj,ci,ch,ch,cg,cf,cf,ce,ce,cd,cc,cc,cb,cb,ca,c9,c9,c8,c8,c7,c7,c5,c6,c4,c4,c4,c2,c2,c2,c1,c0,bz,bz,bz,bx,by,bw,bw,bv,bv,bu,bt,bt,bs,bs,br,bq,bq,bq,bo,bo,bo,bn,bm,bm,bl,bk,bk,bk,bi,bj,bh,bi,bg,bg,bg,be,bf,be,bd,bd,bc,bb,bc,ba,ba,ba,b9,b8,b8,b8,b7,b6,b6,b6,b5,b4,b4,b4,b3,b2,b2,b2,b1,b1,b0,b0,az,az,az,ay,ax,ay,ax,aw,aw,av,aw,au,av,au,at,at,at,as,as,ar,ar,aq,aq,aq,ap,ap,ao,ao,an,an,an,am,am,al,al,ak,ak,ak,aj,aj,ai,ai,ai,ah,ag,ah,af,ag,af,af,ae,ad,ae,ad,ac,ac,ac,ac,aa,ab,aa,aa,a9,a9,a9,a8,a7,a8,a7,a6,a6,a6,a6,a5,a4,a5,a4,a3,a3,a3,a3,a2,a2,a1,a1,a1,a0,a0,a0,9z,9z,9z,9y,9y,9x,9y,9x,9w,9w,9w,9w,9v,9v,9v,9u,9u,9u,9t,9t,9t,9s,9s,9s,9r,9r,9r,9q,9q,9q,9q,9p,9p,9o,9p,9o,9n,9o,9n,9m,9n,9m,9m,9l,9m,9l,9k,9l,9k,9k,9j,9j,9j,9j,9i,9i,9h,9i,9h,9h,9g,9g,9g,9f,9g,9f,9e,9f,9e,9d,9e,9d,9d,9c,9d,9c,9b,9c,9b,9a,9b,9a,9a,9a,99,99,99,98,98,98,98,97,97,96,97,96,96,95,96,94,95,94,95,93,94,93,93,93,92,92,92,91,91,91,91,90,90,90,8z,8z,8z,8z,8y,8y,8y,8x,8x,8x,8w,8x,8w,8v,8w,8v,8v,8v,8u,8u,8u,8t,8u,8t,8s,8t,8s,8s,8s,8r,8r,8r,8r,8q,8q,8q,8q,8p,8q,8o,8p,8p,8o,8o,8n,8o,8n,8n,8n,8m,8n,8m,8m,8l,8m,8l,8k,8l,8k,8k,8k,8k,8j,8j,8j,8j,8i,8i,8i,8i,8h,8h,8h,8h,8g,8g,8g,8g,8f,8f,8f,8f,8e,8f,8e,8d,8e,8d,8d,8d,8d,8c,8c,8c,8c,8b,8b,8b,8b,8b,8a,8a,8a,8a,89,89,89,89,89,88,88,88,88,87,87,88,87,86,87,86,86,86,86,85,86,85,85,84,85,84,84,84,84,84,83,83,83,83,83,82,82,82,82,82,81,81,81,81,81,80,80,80,80,80,7z,80,7z,7z,7y,7z,7y,7y,7y,7y,7x,7y,7x,7x,7w', '5:3795,-a,-a,-b,-a,-a,-a,-b,-a,-a,-a,-b,-a,-a,-a,-7,-6,-6,-6,-6,-6,-6,-6,-6,-5,-6,-5,-6,-5,-5,-6,-5,-5,-5,-5,-5,-5,-5,-4,-5,-5,-4,-5,-5,-4,-4,-5,-4,-4,-5,-4,-4,-4,-4,-4,-4,-4,-4,-4,-3,-4,-4,-3,-4,-4,-3,-4,-3,-4,-3,-3,-4,-3,-3,-3,-4,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-2,-3,-3,-3,-2,-3,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-3,-2,-2,-3,-2,-2,-3,-2,-2,-2,-2,-3,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-1,-2,-2,-2,-2,-1,-2,-2,-2,-1,-2,-2,-1,-2,-1,-2,-2,-1,-2,-1,-2,-1,-2,-1,-2,-1,-1,-2,-1,-2,-1,-1,-2,-1,-1,-2,-1,-1,-1,-1,-2,-1,-1,-1,-1,-2,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,,-1,-1,-1,-1,-1,,-1,-1,-1,,-1,-1,-1,,-1,-1,,-1,-1,,-1,,-1,-1,,-1,,-1,,-1,,-1,,-1,,-1,,-1,,-1,,,-1,,,-1,,-1,,,-1,,,,-1,,,,-1,,,,-1,,,,,-1,,,,,,,,-1,,,,,,,,,,,,,,,,,,,,,,,,,,1,,,,,,,,1,,,,,,1,,,,,1,,,,1,,,,1,,,1,,,,1,,,1,,,1,,,1,,,1,,1,,,1,,1,,,1,,1,,1,,1,,,1,,1,,1,,1,,1,,1,,1,,1,,1,1,,1,,1,,1,,1,1,,1,,1,1,,1,,1,1,,1,1,,1,,1,1,,1,1,,1,1,,1,1,,1,1,,1,1,,1,1,1,,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,,1,1,1,1,,1,1,1,1,,1,1,1,1,,1,1,1,1,1,,1,1,1,1,1,,1,1,1,1,1,1,,1,1,1,1,1,1,,1,1,1,1,1,1,1,1,,1,1,1,1,1,1,1,1,1,1,1,,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1,1,1,1,1,2,1,1'],
+};
+const WHO_DAYS = 730;   // 만 24개월. 넘은 날은 기준 없이 기록만
+const whoCache = {};
+function whoTable(key) {
+  if (whoCache[key]) return whoCache[key];
+  const un = (s) => {
+    const i = s.indexOf(':'), d = Math.pow(10, Number(s.slice(0, i))), body = s.slice(i + 1);
+    if (body.endsWith('*')) return new Array(WHO_DAYS + 1).fill(Number(body.slice(0, -1)) / d);
+    let cur = 0;
+    return body.split(',').map((x, k) => { cur = k ? cur + (x ? parseInt(x, 36) : 0) : Number(x); return cur / d; });
+  };
+  const [L, M, S] = WHO_PACK[key].map(un);
+  return (whoCache[key] = { L, M, S });
+}
+const SEXES = ['여아', '남아'];
+const babySex = () => (SEXES.includes(cfg.sex) ? cfg.sex : '');
+const babyBirth = () => (/^\d{4}-\d{2}-\d{2}$/.test(cfg.birth || '') ? cfg.birth : '');
+// meas는 'wfa'(체중) 또는 'lhfa'(키), day는 생일부터 지난 날 수(생일이 0). 0~730 밖이거나 성별이 없으면 null
+function whoLms(meas, sex, day) {
+  if (!SEXES.includes(sex) || !Number.isInteger(day) || day < 0 || day > WHO_DAYS) return null;
+  const t = whoTable(`${meas}-${sex === '여아' ? 'girls' : 'boys'}`);
+  return { L:t.L[day], M:t.M[day], S:t.S[day] };
+}
+// LMS 식: z점수의 값 M(1+LSz)^(1/L), 값의 z점수 ((x/M)^L-1)/(LS)
+const whoVal = (o, z) => (Math.abs(o.L) < 1e-12 ? o.M * Math.exp(o.S * z) : o.M * Math.pow(1 + o.L * o.S * z, 1 / o.L));
+const whoZ = (x, o) => (Math.abs(o.L) < 1e-12 ? Math.log(x / o.M) / o.S : (Math.pow(x / o.M, o.L) - 1) / (o.L * o.S));
+function normCdf(z) {   // 표준정규분포 누적확률(Abramowitz-Stegun 26.2.17, 오차 1e-7 안)
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const p = 0.3989422804014327 * Math.exp(-z * z / 2) * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z > 0 ? 1 - p : p;
+}
+const WHO_Z97 = 1.880793608151251;   // 97백분위의 z(3백분위는 음수)
+// 측정값 하나를 그날(생후 day일) WHO 기준과 견줌: 중앙값, 차이 %((값-기준)/기준), 백분위(정수)
+function whoCompare(meas, sex, day, x) {
+  const o = whoLms(meas, sex, day);
+  if (!o || !(x > 0)) return null;
+  return { median:o.M, diff:(x - o.M) / o.M * 100, pct:Math.round(normCdf(whoZ(x, o)) * 100) };
+}
+const diffText = (d) => { const r = Math.round(Math.abs(d) * 10) / 10; return `${r && d > 0 ? '+' : r && d < 0 ? '-' : ''}${r.toFixed(1)}%`; };   // 부호와 상관없이 크기로 반올림
+const pctText = (p) => (p < 1 ? '1백분위 미만' : p > 99 ? '99백분위 초과' : `${p}백분위`);
+const pctCell = (p) => (p < 1 ? '1 미만' : p > 99 ? '99 초과' : String(p));
+const monthsOld = (b, d) => { const x = parseD(b), t = parseD(d); return (t.getFullYear() - x.getFullYear()) * 12 + (t.getMonth() - x.getMonth()) - (t.getDate() < x.getDate() ? 1 : 0); };
+const ageDay = (b, d) => (b && d >= b ? daysBetween(b, d) : null);   // 생일이 0
+const dayth = (b, d) => { const a = ageDay(b, d); return a == null ? '' : `${a + 1}일째`; };   // 앱 표기는 생일이 1일째
+
+/* 기간 칩(1.19.0): 전체(생일부터 오늘), 최근 1개월(30일, 그 안에 기록이 없으면 바로 전 기록 하나도),
+   월별(생후 개월마다 그달 마지막 기록 하나), 주별(생후 주마다 그 주 마지막 기록 하나). 고른 칩은 이 폰에 기억 */
+const GROW_PERIODS = [['all', '전체'], ['30', '최근 1개월'], ['month', '월별'], ['week', '주별']];
+// list: 그 종류 기록(시간순). 돌려줌: from, to(그래프 가로 범위), pts(그릴 기록), rows(표 줄, 최근 것이 위. r가 null이면 잰 게 없는 칸)
+function growPlan(list, period, birth, today) {
+  const t = today || todayStr();
+  if (!list.length) return { from:t, to:t, pts:[], rows:[] };
+  const first = list[0].date;
+  let from = birth && birth <= first ? birth : first;
+  if (period === '30') {
+    const w = addDays(t, -29);
+    let pts = list.filter((r) => r.date >= w);
+    if (!pts.length) { const prev = list.filter((r) => r.date < w); pts = prev.length ? [prev[prev.length - 1]] : []; }
+    from = pts.length && pts[0].date < w ? pts[0].date : w;
+    return { from, to:t, pts, rows:pts.slice().reverse().map((r) => ({ r })) };
+  }
+  if (period !== 'month' && period !== 'week') return { from, to:t, pts:list, rows:list.slice().reverse().map((r) => ({ r })) };
+  // 묶음 번호: 생일이 있으면 생후 개월이나 생후 주, 없으면 달력 달이나 월요일부터의 주
+  const mon0 = (d) => { const x = parseD(d); return dstr(new Date(x.getFullYear(), x.getMonth(), x.getDate() - (x.getDay() + 6) % 7)); };
+  const useB = !!(birth && first >= birth);
+  const key = (d) => {
+    if (period === 'month') return useB ? monthsOld(birth, d) : parseD(d).getFullYear() * 12 + parseD(d).getMonth();
+    return useB ? Math.floor(daysBetween(birth, d) / 7) : Math.floor(daysBetween('2000-01-03', mon0(d)) / 7);   // 2000-01-03은 월요일
+  };
+  const label = (k) => {
+    if (useB) return period === 'month' ? `${k}개월` : `${k}주`;
+    if (period === 'month') { const y = Math.floor(k / 12), m = k % 12 + 1; return y === parseD(t).getFullYear() ? `${m}월` : `${y}년 ${m}월`; }
+    return `${mdShort(addDays('2000-01-03', k * 7))} 주`;
+  };
+  const last = new Map();
+  list.forEach((r) => last.set(key(r.date), r));   // 시간순이라 마지막이 남음
+  const ks = Array.from(last.keys());
+  const k0 = Math.min(...ks), k1 = Math.max(key(t), Math.max(...ks));
+  const rows = [];
+  for (let k = k1; k >= k0; k--) rows.push({ label:label(k), r:last.get(k) || null });
+  return { from, to:t, pts:ks.sort((a, b) => a - b).map((k) => last.get(k)), rows };
+}
+
+// 성장 그래프: WHO 3~97백분위 옅은 띠, 중앙값 점선, 아기 기록 점과 선. 가로는 날짜(생일이 있으면 아래 글자가 'N개월')
+function growWhoChart(W, plan, g, sex, birth) {
+  let from = plan.from;
+  const to = plan.to;
+  if (daysBetween(from, to) < 13) from = addDays(to, -13);
+  const n = daysBetween(from, to) + 1;
+  const T = 18, B = 24, H = 180, PH = H - T - B, pw = W - CL - CR;
+  const xd = (dayIdx) => CL + (dayIdx / n) * pw;
+  const xOf = (r) => xd(daysBetween(from, r.date) + minOf(r.time) / 1440);
+  // WHO 띠: 그래프 범위 안의 생후 0~730일을 많아야 150점쯤 골라 그림(그날 가운데)
+  const band = [];
+  if (sex && birth) {
+    const a = Math.max(0, daysBetween(birth, from)), b = Math.min(WHO_DAYS, daysBetween(birth, to));
+    if (b >= a) {
+      const st = Math.max(1, Math.ceil((b - a) / 150));
+      for (let k = a; ; k = Math.min(b, k + st)) {
+        const o = whoLms(g.meas, sex, k);
+        band.push({ x:xd(daysBetween(from, birth) + k + 0.5), lo:whoVal(o, -WHO_Z97), md:o.M, hi:whoVal(o, WHO_Z97) });
+        if (k >= b) break;
+      }
+    }
+  }
+  const vs = plan.pts.map((r) => Number(r.amount)).concat(band.map((p) => p.lo), band.map((p) => p.hi));
+  const mn = Math.min(...vs), mx = Math.max(...vs);
+  const pad = Math.max((mx - mn) * 0.08, g.span / 2);
+  const tk = niceTicks(mn - pad, mx + pad, 4, g.unit === 'cm');
   const y = (v) => T + PH - ((v - tk.lo) / (tk.hi - tk.lo)) * PH;
   let s = '';
   tk.ticks.forEach((v) => { const yy = Math.round(y(v)) + 0.5; s += `<line class="grid" x1="${CL}" x2="${W - CR}" y1="${yy}" y2="${yy}"/><text class="ax" x="${CL - 7}" y="${yy + 4}" text-anchor="end">${nf(v, 2)}</text>`; });
-  const pts = list.map((r) => ({ r, x:CL + ((daysBetween(from, r.date) + minOf(r.time) / 1440) / n) * pw, y:y(Number(r.amount)) }));
+  if (band.length > 1) {
+    const top = band.map((p, i) => `${i ? 'L' : 'M'}${f2(p.x)} ${f2(y(p.hi))}`).join('');
+    const bot = band.slice().reverse().map((p) => `L${f2(p.x)} ${f2(y(p.lo))}`).join('');
+    s += `<path class="whoband" d="${top}${bot}Z"/>`;
+    s += `<path class="whomed" d="${band.map((p, i) => `${i ? 'L' : 'M'}${f2(p.x)} ${f2(y(p.md))}`).join('')}"/>`;
+  }
+  const pts = plan.pts.map((r) => ({ r, x:xOf(r), y:y(Number(r.amount)) }));
   if (pts.length > 1) s += `<path d="${pts.map((p, i) => `${i ? 'L' : 'M'}${f2(p.x)} ${f2(p.y)}`).join('')}" style="fill:none;stroke:var(--cv-grow);stroke-width:2;stroke-linejoin:round;stroke-linecap:round"/>`;
   pts.forEach((p) => { s += `<circle cx="${f2(p.x)}" cy="${f2(p.y)}" r="5" style="fill:var(--cv-grow);stroke:var(--surface);stroke-width:2"/>`; });
-  const last = pts[pts.length - 1], lt = `${nf(last.r.amount, dec)}${unit}`;
-  s += xLabelsSvg([{ x:last.x, text:lt }], CL, W - CR, f2(last.y - 11)).replace('class="ax"', 'class="dl"');
-  s += xLabelsSvg(dayLabels(from, n).map((l) => ({ x:CL + ((l.i + 0.5) / n) * pw, text:l.text })), 2, W - 1, H - 6);
+  if (pts.length) {
+    const last = pts[pts.length - 1];
+    s += xLabelsSvg([{ x:last.x, text:`${nf(last.r.amount, g.dec)}${g.unit}` }], CL, W - CR, f2(last.y - 11)).replace('class="ax"', 'class="dl"');
+  }
+  // 아래 글자: 생일이 있고 45일이 넘으면 'N개월', 아니면 날짜
+  let xl;
+  if (birth && from >= birth && n > 45) {
+    const m0 = monthsOld(birth, from) + (monthDateOf(birth, monthsOld(birth, from)) < from ? 1 : 0), m1 = monthsOld(birth, to);
+    const st = [1, 2, 3, 4, 6, 12].find((x) => (m1 - m0) / x <= 5) || 12;
+    xl = [];
+    for (let m = Math.ceil(m0 / st) * st; m <= m1; m += st) xl.push({ x:xd(daysBetween(from, monthDateOf(birth, m)) + 0.5), text:`${m}개월` });
+  } else xl = dayLabels(from, n).map((l) => ({ x:xd(l.i + 0.5), text:l.text }));
+  s += xLabelsSvg(xl, 2, W - 1, H - 6);
   s += '<circle class="ring" r="9" visibility="hidden"/>';
-  return { el:svgWrap(W, H, `${unit === 'kg' ? '체중' : '키'} 꺾은선그래프`, s), pts };
+  return { el:svgWrap(W, H, `${g.name} 꺾은선그래프${band.length ? ', WHO 기준 띠와 중앙값' : ''}`, s), pts };
+}
+const monthDateOf = (b, m) => { const x = parseD(b); return dstr(new Date(x.getFullYear(), x.getMonth() + m, x.getDate())); };
+
+// 성장 표: 날짜(생후 며칠째), 측정값, WHO 기준(그날 중앙값), 차이, 백분위. 성별이나 생일이 없으면 뒤 세 칸은 뺌
+function growWhoTable(plan, g, sex, birth, period) {
+  const who = !!(sex && birth);
+  const grouped = period === 'month' || period === 'week';
+  const na = '<td class="na">–</td>';
+  const rows = plan.rows.map((row) => {
+    const r = row.r;
+    const sub = r ? `${grouped ? `${mdShort(r.date)} ` : ''}${dayth(birth, r.date)}` : '';
+    const first = grouped ? `${esc(row.label)}${sub ? `<small>${esc(sub)}</small>` : ''}` : `${dayCell(r.date)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
+    if (!r) return `<tr class="gap"><td>${first}</td>${na}${who ? na + na + na : ''}</tr>`;
+    const c = who ? whoCompare(g.meas, sex, ageDay(birth, r.date), Number(r.amount)) : null;
+    const tail = !who ? '' : !c ? na + na + na : `<td>${esc(c.median.toFixed(g.dec))}</td><td>${esc(diffText(c.diff))}</td><td>${esc(pctCell(c.pct))}</td>`;
+    return `<tr><td>${first}</td><td>${esc(nf(r.amount, g.dec))}</td>${tail}</tr>`;
+  }).join('');
+  const th0 = period === 'month' ? '개월' : period === 'week' ? '주' : '날짜';
+  return h('table', { class:'ctable gtable' }, `<thead><tr><th>${th0}</th><th>${g.unit}</th>${who ? '<th>WHO 기준</th><th>차이</th><th>백분위</th>' : ''}</tr></thead><tbody>${rows}</tbody>`);
 }
 
-// 체중, 키 표(1.14.0): 잰 날마다 한 줄(날짜, 생후 며칠째, 값, 지난번보다), 최근 것이 위
-function growthTable(list, unit, dec) {
-  const birth = /^\d{4}-\d{2}-\d{2}$/.test(cfg.birth || '') ? cfg.birth : '';
-  const rows = list.map((r, i) => {
-    const p = i > 0 ? list[i - 1] : null, diff = p ? Number(r.amount) - Number(p.amount) : 0;
-    const dt = !p ? '<td class="na">–</td>' : `<td>${Math.abs(diff) < 0.005 ? '0' : `${diff > 0 ? '+' : '-'}${esc(nf(Math.abs(diff), dec))}`}</td>`;
-    return `<tr><td>${dayCell(r.date)}</td>${birth ? `<td class="tm">${r.date >= birth ? `${daysBetween(birth, r.date) + 1}일째` : ''}</td>` : ''}<td>${esc(nf(r.amount, dec))}</td>${dt}</tr>`;
-  }).reverse().join('');
-  return h('table', { class:'ctable' }, `<thead><tr><th>날짜</th>${birth ? '<th>생후</th>' : ''}<th>${unit}</th><th>지난번보다</th></tr></thead><tbody>${rows}</tbody>`);
-}
-
-function growthCard(ctx) {
-  const sec = card('체중과 키', '전체 기간', 'growth');
-  const pick = (type) => ctx.list.filter((r) => r.type === type && hasAmount(r)).sort(byTimeAsc);
-  const ws = pick('체중'), hs = pick('키');
-  if (!ws.length && !hs.length) { sec.appendChild(emptyLine('아직 체중과 키 기록이 없어요. 기록을 남기면 자라는 모습이 여기에 그려져요.')); return sec; }
-  [[ws, '체중', 'kg', 2, 1], [hs, '키', 'cm', 1, 4]].forEach(([list, name, unit, dec, span]) => {
-    sec.appendChild(h('p', { class:'clabel' }, `${swatch('cv-grow')}${name}`));
-    if (!list.length) { sec.appendChild(emptyLine(`아직 ${name} 기록이 없어요.`)); return; }
-    if (asTable('growth')) { sec.appendChild(growthTable(list, unit, dec)); return; }
-    const ro = readout();
-    const g = growthChart(ctx.W, list, unit, dec, span);
-    const svg = g.el.firstChild, ring = svg.querySelector('.ring');
-    const born = (d) => (cfg.birth && d >= cfg.birth ? `, ${daysBetween(cfg.birth, d) + 1}일째` : '');
-    const say = (i) => {
-      const r = g.pts[i].r, p = i > 0 ? g.pts[i - 1].r : null;
-      const diff = p ? Number(r.amount) - Number(p.amount) : 0;
-      const delta = !p ? '' : Math.abs(diff) < 0.005 ? '<span class="rs">, 지난번과 같아요</span>' : `<span class="rs">, 지난번보다 ${diff > 0 ? '+' : '-'}${nf(Math.abs(diff), dec)}${unit}</span>`;
-      return [`${md(r.date)}${born(r.date)}`, `<span class="num">${esc(nf(r.amount, dec))}</span>${unit}${delta}`];
-    };
-    const def = () => { const [l, v] = say(g.pts.length - 1); ro.set(`최근 ${l}`, v); };
-    const show = (i) => {
-      if (i == null) { ring.setAttribute('visibility', 'hidden'); return def(); }
-      ring.setAttribute('cx', f2(g.pts[i].x)); ring.setAttribute('cy', f2(g.pts[i].y)); ring.setAttribute('visibility', 'visible');
-      const [l, v] = say(i); ro.set(l, v);
-    };
-    def();
-    wire(svg, (px, py) => nearest(g.pts, px, py, 30, 0.2), show);
-    sec.append(ro.el, g.el);
-  });
+const GROW_KINDS = [
+  { type:'체중', name:'체중', meas:'wfa', unit:'kg', dec:2, span:1, key:'gw' },
+  { type:'키', name:'키', meas:'lhfa', unit:'cm', dec:1, span:4, key:'gh' },
+];
+function growCard(list, g, period, W) {
+  const sex = babySex(), birth = babyBirth();
+  const sec = card(g.name, (GROW_PERIODS.find((p) => p[0] === period) || GROW_PERIODS[0])[1], g.key);
+  const all = list.filter((r) => r.type === g.type && hasAmount(r) && Number(r.amount) > 0).sort(byTimeAsc);
+  if (!all.length) { sec.appendChild(emptyLine(`아직 ${g.name} 기록이 없어요.`)); return sec; }
+  const plan = growPlan(all, period, birth, todayStr());
+  const ro = readout();
+  ro.el.classList.add('grow');   // 글이 길어 두 줄까지
+  // 지난번보다: 기간 칩과 상관없이 바로 앞에 잰 기록과 견줌(1.14.0 카드와 같은 글)
+  const since = (r) => {
+    const i = all.indexOf(r), pv = i > 0 ? all[i - 1] : null;
+    if (!pv) return '';
+    const d = Number(r.amount) - Number(pv.amount);
+    return Math.abs(d) < 0.005 ? ', 지난번과 같아요' : `, 지난번보다 ${d > 0 ? '+' : '-'}${nf(Math.abs(d), g.dec)}${g.unit}`;
+  };
+  const say = (r) => {
+    const c = sex && birth ? whoCompare(g.meas, sex, ageDay(birth, r.date), Number(r.amount)) : null;
+    const born = dayth(birth, r.date);
+    const who = c ? `, WHO ${esc(c.median.toFixed(g.dec))}${g.unit}, ${esc(diffText(c.diff))}, ${esc(pctText(c.pct))}` : '';
+    const tail = who || since(r) ? `<span class="rs">${who}${esc(since(r))}</span>` : '';
+    return [`${mdShort(r.date)}${born ? `, ${born}` : ''}`, `<span class="num">${esc(nf(r.amount, g.dec))}</span>${g.unit}${tail}`];
+  };
+  if (asTable(g.key)) {
+    const [l, v] = say(plan.pts[plan.pts.length - 1]);
+    ro.set(`최근 ${l}`, v);
+    sec.append(ro.el, growWhoTable(plan, g, sex, birth, period));
+    return sec;
+  }
+  const gc = growWhoChart(W, plan, g, sex, birth);
+  const svg = gc.el.firstChild, ring = svg.querySelector('.ring');
+  const def = () => { const [l, v] = say(gc.pts[gc.pts.length - 1].r); ro.set(`최근 ${l}`, v); };
+  const show = (i) => {
+    if (i == null) { ring.setAttribute('visibility', 'hidden'); return def(); }
+    ring.setAttribute('cx', f2(gc.pts[i].x)); ring.setAttribute('cy', f2(gc.pts[i].y)); ring.setAttribute('visibility', 'visible');
+    const [l, v] = say(gc.pts[i].r); ro.set(l, v);
+  };
+  def();
+  wire(svg, (px, py) => nearest(gc.pts, px, py, 30, 0.2), show);
+  sec.append(ro.el, gc.el);
+  const leg = [`<span>${swatch('cv-grow', true)}기록</span>`];
+  if (svg.querySelector('.whomed')) leg.push('<span><i class="swatch whoband"></i>WHO 3~97백분위</span>', '<span><i class="swatch whomed"></i>WHO 중앙값</span>');
+  sec.appendChild(h('div', { class:'legend' }, leg.join('')));
   return sec;
+}
+
+function paintGrowth(ui, list, W) {
+  const sex = babySex(), birth = babyBirth(), t = todayStr();
+  const period = chartPrefs.grow;
+  const notes = [];
+  if (chartBusy) notes.push('<p class="cnote"><span></span><b>업데이트 중</b></p>');
+  if (PREVIEW) notes.push('<p class="cnote">미리보기라서 예시 기록으로 그렸어요.</p>');
+  else if (!connected()) notes.push('<p class="cnote">이 폰에 있는 기록으로 그렸어요.</p>');
+  else if (chartErr) notes.push(`<p class="cwarn">${chartAll ? '시트에 연결하지 못해서 마지막으로 불러온 기록으로 그렸어요.' : '시트에 연결하지 못해서 이 폰에 있는 기록으로만 그렸어요.'}</p>`);
+  if (!sex || !birth) notes.push(`<p class="cnote">설정에서 ${!sex && !birth ? '생일과 성별을' : !sex ? '성별을' : '생일을'} 넣으면 WHO 기준선이 같이 보여요.</p>`);
+  const has = list.some((r) => (r.type === '체중' || r.type === '키') && hasAmount(r));
+  if (sex && birth && daysBetween(birth, t) > WHO_DAYS && has) notes.push('<p class="cnote">만 24개월(730일)이 지난 날은 WHO 기준 없이 기록만 그려요.</p>');
+  ui.note.innerHTML = notes.join('');
+  ui.content.innerHTML = '';
+  if (!has) ui.content.appendChild(emptyLine('아직 체중과 키 기록이 없어요. 키/체중 버튼으로 기록하면 자라는 모습이 여기에 그려져요.'));
+  else GROW_KINDS.forEach((g) => ui.content.appendChild(growCard(list, g, period, W)));
+  ui.content.appendChild(h('p', { class:'cfoot' }, 'WHO 아동 성장 기준(0~24개월)과 견줘 본 참고용 화면이에요. 잘 자라고 있는지는 소아과 의사가 판단해요.'));
 }
 
 function paintCharts() {
@@ -3402,10 +3588,11 @@ function paintCharts() {
     return;
   }
   const list = chartRecords();
-  const { from, to } = chartRange(list);
-  const { agg } = chartAgg(list);
   const W = Math.max(240, Math.floor(ui.content.clientWidth || 320));
   ui.w = W;
+  if (ui.mode === 'grow') { paintGrowth(ui, list, W); return; }   // 성장(1.19.0)
+  const { from, to } = chartRange(list);
+  const { agg } = chartAgg(list);
   const days = dayList(from, to);
   const ctx = { list, agg, from, to, days, W, smooth:days.length >= 21 };
   const today = todayStr();
@@ -3432,8 +3619,8 @@ function paintCharts() {
   ui.note.innerHTML = note;
   ui.content.innerHTML = '';
   FEED_METRICS.forEach((m) => ui.content.appendChild(trendCard(ctx, m)));
-  ui.content.append(diaperCard(ctx), tempCard(tempCtx), foodCard(ctx), growthCard(ctx));
-  ui.content.appendChild(h('p', { class:'cfoot' }, '수유와 소변, 대변, 이유식 그래프는 하루가 다 끝난 어제까지 그리고, 표에는 오늘도 넣어요. 체온과 해열제는 발열 기간(1차, 2차)별로 보여줘요. 카드마다 제목 옆 \'표로 보기\'로 표를 볼 수 있어요.'));
+  ui.content.append(diaperCard(ctx), tempCard(tempCtx), foodCard(ctx));   // 체중과 키는 '성장'으로 옮김(1.19.0)
+  ui.content.appendChild(h('p', { class:'cfoot' }, '수유와 소변, 대변, 이유식 그래프는 하루가 다 끝난 어제까지 그리고, 표에는 오늘도 넣어요. 체온과 해열제는 발열 기간(1차, 2차)별로 보여줘요. 카드마다 제목 옆 \'표로 보기\'로 표를 볼 수 있어요. 체중과 키는 맨 위 \'성장\'에서 봐요.'));
 }
 
 async function loadCharts() {
@@ -3451,14 +3638,30 @@ async function loadCharts() {
   }
 }
 
-function openCharts() {
+/* 그래프 화면. 맨 위 '기록 | 성장'(1.19.0): 성장이면 체중과 키를 WHO 기준과 같이. 어느 쪽인지는 기억하지 않고 열 때마다 기록부터.
+   mode 'grow'면 성장으로 열고, 'grow-in'이면 키/체중 창의 '추이 보기'라서 그 창을 아래에 두었다가 닫으면 되돌아감 */
+function openCharts(mode) {
+  const fromInput = mode === 'grow-in';
   const body = h('div');
   const bar = h('div', { class:'cbar' });
-  bar.append(seg(PERIODS, chartPrefs.period, (v) => { chartPrefs.period = v; saveChartPrefs(); paintCharts(); }));   // 표는 카드마다(1.14.0)
   const note = h('div'), content = h('div');
-  body.append(bar, note, content);
-  chartUI = { body, note, content, w:0 };
-  openSheet({ title:'그래프', iconName:'chart', color:'feed', body, tall:true, onClose:() => { chartUI = null; } });
+  const ui = { body, note, content, w:0, mode:mode === 'grow' || fromInput ? 'grow' : 'rec' };
+  const drawBar = () => {
+    bar.innerHTML = '';
+    if (ui.mode === 'grow') bar.append(seg(GROW_PERIODS, chartPrefs.grow, (v) => { chartPrefs.grow = v; saveChartPrefs(); paintCharts(); }));
+    else bar.append(seg(PERIODS, chartPrefs.period, (v) => { chartPrefs.period = v; saveChartPrefs(); paintCharts(); }));   // 표는 카드마다(1.14.0)
+  };
+  const sw = seg([['rec', '기록'], ['grow', '성장']], ui.mode, (v) => {
+    ui.mode = v; drawBar(); paintCharts();
+    const sc = body.closest('.sheet-body'); if (sc) sc.scrollTop = 0;
+  });
+  sw.classList.add('cal-mode', 'cmode');
+  sw.setAttribute('aria-label', '보기');
+  drawBar();
+  body.append(sw, bar, note, content);
+  chartUI = ui;
+  openSheet({ title:'그래프', iconName:'chart', color:'feed', body, tall:true, stack:fromInput, keepBelow:fromInput,
+    onClose:() => { if (chartUI === ui) chartUI = null; if (fromInput) reviveUnder(); } });
   loadCharts();
   paintCharts();
 }
@@ -6225,7 +6428,7 @@ const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 
 function b64e(str) { const bytes = new TextEncoder().encode(str); let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function b64d(s) { const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); }
-const inviteLink = () => `${location.origin}${location.pathname}#join=${b64e(JSON.stringify({ u:cfg.apiUrl, c:cfg.code, n:cfg.babyName, b:cfg.birth }))}`;
+const inviteLink = () => `${location.origin}${location.pathname}#join=${b64e(JSON.stringify({ u:cfg.apiUrl, c:cfg.code, n:cfg.babyName, b:cfg.birth, s:cfg.sex || '' }))}`;
 
 function openSettings(first) {
   const body = h('div');
@@ -6235,6 +6438,8 @@ function openSettings(first) {
   html += `<section class="set"><h3>아기</h3>
       <label class="lbl">이름<input class="text-input" id="sName" maxlength="20" autocomplete="off" placeholder="예: 아기 이름"></label>
       <label class="lbl">생일<input class="text-input" id="sBirth" type="date"></label>
+      <div class="lbl">성별<div id="sSex"></div></div>
+      <p class="note" id="sSexNote">성장 화면에서 WHO 기준(여아, 남아가 달라요)과 견줄 때 써요.</p>
     </section>
     <section class="set"><h3>화면</h3><div id="sTheme"></div><div id="sThemeTime" hidden></div><p class="note" id="sThemeNote"></p></section>`;
   if (PREVIEW) {
@@ -6265,6 +6470,8 @@ function openSettings(first) {
   $('#sBirth', body).value = draft.birth || '';
   $('#sBirth', body).max = todayStr();
   openPicker($('#sBirth', body));
+  const sexRow = chipRow(SEXES, SEXES.includes(draft.sex) ? draft.sex : '', (v) => { draft.sex = v; });   // 성별(1.19.0)
+  $('#sSex', body).appendChild(sexRow.el);
   // 시간: 블랙 시작과 블랙 끝을 일정 창과 같은 휠(오전/오후, 시, 10분)로
   const ttBox = $('#sThemeTime', body), tNote = $('#sThemeNote', body);
   const ttErr = h('p', { class:'err', role:'alert' });
@@ -6378,6 +6585,7 @@ function openSettings(first) {
     draft.babyName = $('#sName', body).value.trim();
     const b = $('#sBirth', body).value;
     draft.birth = /^\d{4}-\d{2}-\d{2}$/.test(b) ? b : '';
+    draft.sex = SEXES.includes(draft.sex) ? draft.sex : '';
     draft.done = true;
     if (!PREVIEW) {
       const u = $('#sUrl', body).value.trim(), c = $('#sCode', body).value.trim();
@@ -6437,6 +6645,7 @@ function handleJoin() {
       cfg.apiUrl = String(data.u); cfg.code = String(data.c);
       if (data.n && !cfg.babyName) cfg.babyName = String(data.n);
       if (data.b && !cfg.birth) cfg.birth = String(data.b);
+      if (SEXES.includes(data.s) && !cfg.sex) cfg.sex = data.s;   // 성별(1.19.0)
       saveCfg(); ok = true;
     }
   } catch (e) {}
@@ -6455,7 +6664,7 @@ function setView(d) {
 function boot() {
   $('#settingsBtn').innerHTML = icon('gear');
   $('#chartBtn').innerHTML = icon('chart');
-  $('#chartBtn').addEventListener('click', openCharts);
+  $('#chartBtn').addEventListener('click', () => openCharts());
   $('#prevDay').innerHTML = icon('left');
   $('#nextDay').innerHTML = icon('right');
   $('#dock').addEventListener('click', (e) => { const b = e.target.closest('.add'); if (!b) return; const t = b.dataset.type; if (t === '키체중') openGrowth(); else if (t === '백색소음') openNoise(); else openRecord(t); });
