@@ -1,5 +1,5 @@
 // 반짝이: 인터넷이 끊겨도 앱 화면이 열리도록 기본 파일을 저장해 둡니다.
-const CACHE = 'babylog-v1.17.0';
+const CACHE = 'babylog-v1.18.0';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
@@ -105,6 +105,34 @@ function eventText(list, babyName) {
   return (lines.length > 3 ? lines.slice(0, 3).concat(`외 ${lines.length - 3}개`) : lines).join('\n');
 }
 
+// 오늘 일정 알림(1.18.0). 연결 코드가 today 항목을 줌: 아침 요약 { k:'sum', date, n:{ 아기:1, 아빠:2 } },
+// 10분 전과 시작 { k:'pre'|'at', id, who, time, title, date }. 이 폰 주인이 받을 것만 옴
+const TODAY_TAG = 'babylog-today';
+const TODAY_ORDER = ['아기', '아빠', '엄마', '같이'];
+// '오늘 일정: 나윤이 1건, 아빠 2건, 가족 1건' (누구 몇 건까지만)
+function todaySumText(it, babyName) {
+  const n = it && it.n && typeof it.n === 'object' ? it.n : {};
+  const parts = TODAY_ORDER.filter((w) => Number(n[w]) > 0).map((w) => `${evWho(w, babyName)} ${Number(n[w])}건`);
+  return parts.length ? `오늘 일정: ${parts.join(', ')}` : '';
+}
+// '[나윤이 일정] 10분 뒤 10:00 소아과', '[나윤이 일정] 지금 10:00 소아과'
+const todayStartText = (it, babyName) => `[${evWho(it.who, babyName)} 일정] ${it.k === 'pre' ? '10분 뒤' : '지금'} ${evHm(it.time)} ${it.title}`;
+// 같은 일정의 10분 전과 시작이 한꺼번에 오면 시작만. 일정마다 알림 하나(같은 일정은 덮어씀)
+function todayJobs(list, babyName, quiet) {
+  const jobs = [], scope = self.registration.scope;
+  const sum = list.filter((x) => x && x.k === 'sum' && /^\d{4}-\d{2}-\d{2}$/.test(x.date || '')).pop();
+  const sumText = sum ? todaySumText(sum, babyName) : '';
+  if (sumText) jobs.push({ body:sumText, opt:{ tag:TODAY_TAG, silent:!!quiet, data:{ url:scope, events:true, date:sum.date } } });
+  const byId = new Map();
+  list.forEach((x) => {
+    if (!x || (x.k !== 'pre' && x.k !== 'at') || !x.id || !/^\d{2}:\d{2}$/.test(x.time || '') || !/^\d{4}-\d{2}-\d{2}$/.test(x.date || '')) return;
+    const cur = byId.get(x.id);
+    if (!cur || x.k === 'at' || cur.k !== 'at') byId.set(x.id, x);
+  });
+  byId.forEach((x) => jobs.push({ body:todayStartText(x, babyName), opt:{ tag:`babylog-start-${x.id}`, silent:!!quiet, data:{ url:scope, events:true, date:x.date } } }));
+  return jobs;
+}
+
 // pushInfo를 20초 안에 물음(1.13.1, 5초에서 늘림. 폰이 잠들었다 깨면 느림). 연결이 안 되거나 JSON이 아니면 2초 쉬고 한 번 더. 못 받으면 null
 const INFO_WAIT = 20000, INFO_RETRY = 2000;
 async function askInfo(c) {
@@ -135,7 +163,7 @@ async function onPush() {
   const c = await swCfg();
   const d = await askInfo(c);
   if (!d) {   // 못 받음: 이 폰이 일정 알림을 켰으면 어느 알림인지 모르니 두루 쓰는 문구
-    return show(c && c.ev ? '반짝이에 새 소식이 있어요. 앱에서 확인해 주세요.' : FEED_PLAIN);
+    return show(c && (c.ev || c.today) ? '반짝이에 새 소식이 있어요. 앱에서 확인해 주세요.' : FEED_PLAIN);
   }
   if (d.feedDue === undefined) return show(feedText(d));   // 예전 연결 코드: 지금처럼 막수 문구
   const jobs = [];
@@ -145,6 +173,7 @@ async function onPush() {
     jobs.push(show(eventText(events, c && c.name), { tag:EVENT_TAG, silent:!!d.quiet, data:{ url:self.registration.scope, events:true, date:last.date } }));
   }
   if (d.test || d.feedDue) jobs.push(show(feedText(d)));
+  if (Array.isArray(d.today) && d.today.length) todayJobs(d.today, c && c.name, d.quiet).forEach((j) => jobs.push(show(j.body, j.opt)));   // 오늘 일정(1.18.0)
   if (jobs.length) return Promise.all(jobs);
   // 보여 줄 게 없음(앞 푸시에서 같이 보여 줌): 떠 있는 반짝이 알림 중 가장 최근 것을 같은 tag로 조용히 다시
   let open = [];

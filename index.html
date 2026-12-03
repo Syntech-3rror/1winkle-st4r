@@ -762,7 +762,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.17.0';
+const VERSION = '1.18.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -4999,13 +4999,18 @@ function pushDevice() {
 const pushCapable = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const pushWanted = () => !!store.get('pushOn', false) && pushCapable() && Notification.permission === 'granted';
 const hoursLabel = (x) => `${Math.floor(x)}시간${x % 1 ? ' 30분' : ''}`;
-// 이 폰에서 받을 알림(1.11.0): 막수 알림, 일정 바뀜. 둘 다 기본 켬
-const pushKinds = () => ({ feed:store.get('pushFeedOn', true) !== false, ev:store.get('pushEvOn', true) !== false });
+// 이 폰에서 받을 알림(1.11.0): 막수 알림, 일정 바뀜. 둘 다 기본 켬. 오늘 일정(1.18.0)도 기본 켬이지만 이 폰 주인을 골라야 옴
+const pushKinds = () => ({ feed:store.get('pushFeedOn', true) !== false, ev:store.get('pushEvOn', true) !== false, today:store.get('pushTodayOn', true) !== false });
+const PUSH_WHO = ['아빠', '엄마'];
+const pushWho = () => { const w = store.get('pushWho', ''); return PUSH_WHO.includes(w) ? w : ''; };
+// 연결 코드에 등록할 때 보내는 값
+const pushSubBody = (sub) => { const k = pushKinds(), who = pushWho(); return { device:pushDevice(), endpoint:sub.endpoint, feed:k.feed, ev:k.ev, today:k.today && !!who, who }; };
 // 서비스워커가 알림 문구를 물어볼 때 쓰게 IndexedDB에도 연결 주소, 가족 코드, 이 폰 id를 둠
 function swCfg() {
   if (PREVIEW || !('indexedDB' in window)) return Promise.resolve();
   // ev: 이 폰이 일정 바뀜 알림을 켰는지, name: 아기 이름(알림 문구용, 폰 안에만. 1.11.0)
-  const v = { apiUrl:cfg.apiUrl || '', code:cfg.code || '', device:pushDevice(), ev:!!store.get('pushOn', false) && pushKinds().ev, name:cfg.babyName || '' };
+  // today: 이 폰이 오늘 일정 알림을 받는지(1.18.0)
+  const v = { apiUrl:cfg.apiUrl || '', code:cfg.code || '', device:pushDevice(), ev:!!store.get('pushOn', false) && pushKinds().ev, today:!!store.get('pushOn', false) && pushKinds().today && !!pushWho(), name:cfg.babyName || '' };
   return upqTx('kv', 'readwrite', (tx) => { tx.objectStore('kv').put(v, 'cfg'); }).catch(() => {});   // DB 버전 2(1.9.0, 사진 큐와 같이)
 }
 function takePush(p) {
@@ -5013,7 +5018,8 @@ function takePush(p) {
     pushInfo = p; store.set('push', p);
     // 이 폰은 켜 뒀는데 연결 코드에 없으면(지워졌거나 키가 바뀜) 한 번 조용히 다시 등록.
     // 일정 알림을 아는 연결 코드인데 예전 앱이 등록한 구독(mineEv 없음)이어도 받을 알림(feed, ev)을 남기려고 한 번 다시 등록(1.11.0)
-    if (p.key && pushWanted() && !pushHealTried && (!p.mine || (p.evAlerts && p.mineEv === undefined))) { pushHealTried = true; pushOn().catch(() => {}); }
+    // 오늘 일정 알림을 아는 연결 코드인데 그 전에 등록한 구독(mineToday 없음)이어도 같게(1.18.0)
+    if (p.key && pushWanted() && !pushHealTried && (!p.mine || (p.evAlerts && p.mineEv === undefined) || (p.todayAlerts && p.mineToday === undefined))) { pushHealTried = true; pushOn().catch(() => {}); }
   } else { pushInfo = null; store.set('push', null); }
 }
 const b64uBytes = (x) => { const b = atob(x.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - x.length % 4) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
@@ -5028,12 +5034,11 @@ async function pushOn() {
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe(opts);
   let res;
-  const k = pushKinds();
-  try { res = await api('pushSub', { device:pushDevice(), endpoint:sub.endpoint, feed:k.feed, ev:k.ev }); }
+  try { res = await api('pushSub', pushSubBody(sub)); }
   catch (e) {
     if (e.code !== 'bad_endpoint') throw e;
     await sub.unsubscribe(); sub = await reg.pushManager.subscribe(opts);   // 예전 구독이면 새로
-    res = await api('pushSub', { device:pushDevice(), endpoint:sub.endpoint, feed:k.feed, ev:k.ev });
+    res = await api('pushSub', pushSubBody(sub));
   }
   pushInfo = res.push; store.set('push', pushInfo); store.set('pushOn', true); swCfg();
   return 'ok';
@@ -5072,8 +5077,13 @@ function pushSettings(box) {
     <h4 class="sub-h">이 폰</h4>
     <div class="row"><button class="chip" type="button" id="sPushOn" aria-pressed="false">이 폰에서 알림 받기</button><button class="chip" type="button" id="sPushTest">시험 알림 보내기</button></div>
     <p class="note" id="sPushMsg"></p>
-    <div class="row" id="sPushKinds"><button class="chip" type="button" id="sPushFeed" aria-pressed="true">막수 알림</button><button class="chip" type="button" id="sPushEv" aria-pressed="true">일정 바뀜</button></div>
+    <div class="row" id="sPushKinds"><button class="chip" type="button" id="sPushFeed" aria-pressed="true">막수 알림</button><button class="chip" type="button" id="sPushEv" aria-pressed="true">일정 바뀜</button><button class="chip" type="button" id="sPushToday" aria-pressed="true">오늘 일정</button></div>
     <p class="note" id="sPushEvNote">다른 가족이 일정을 추가, 수정, 삭제하면 알려 줘요. 밤 시간에는 소리 없이 와요.</p>
+    <div id="sPushTodayBox">
+      <p class="note">오늘 일정: 아침 8시에 오늘 일정이 누구 몇 건인지 알려 주고, 시간이 있는 일정은 10분 전과 시작 시간에 알려 줘요. 이 폰 주인과 <span id="sPushBaby"></span>, 같이 일정만 와요. 밤 시간에는 소리 없이 와요.</p>
+      <div class="row"><span class="field-label">이 폰 주인</span><button class="chip" type="button" data-who="아빠" aria-pressed="false">아빠</button><button class="chip" type="button" data-who="엄마" aria-pressed="false">엄마</button></div>
+      <p class="note" id="sPushWhoNote"></p>
+    </div>
     <h4 class="sub-h">가족 공통</h4>
     <div class="push-hours"><span class="field-label">마지막 수유 뒤</span><div class="stepper"><button class="chip" type="button" id="sPushMinus" aria-label="30분 줄이기">−</button><b id="sPushHours"></b><button class="chip" type="button" id="sPushPlus" aria-label="30분 늘리기">+</button></div></div>
     <div id="sPushQuiet"></div>
@@ -5090,12 +5100,31 @@ function pushSettings(box) {
     msg.textContent = on ? '이 폰에서 알림을 받아요. 이 폰에만 적용돼요.' : '이 폰은 알림을 받지 않아요. 켜면 알림 권한을 물어봐요.';
   };
   // 받을 알림 칩(이 폰): 바꾸면 켜져 있을 때 연결 코드에 다시 등록. 일정 바뀜은 그걸 아는 연결 코드일 때만
-  const feedBtn = $('#sPushFeed', box), evBtn = $('#sPushEv', box);
+  const feedBtn = $('#sPushFeed', box), evBtn = $('#sPushEv', box), todayBtn = $('#sPushToday', box), todayBox = $('#sPushTodayBox', box);
+  const whoBtns = Array.from(todayBox.querySelectorAll('[data-who]'));
+  $('#sPushBaby', box).textContent = cfg.babyName || '아기';
   const paintKinds = () => {
-    const k = pushKinds();
-    feedBtn.setAttribute('aria-pressed', String(k.feed)); evBtn.setAttribute('aria-pressed', String(k.ev));
+    const k = pushKinds(), who = pushWho();
+    feedBtn.setAttribute('aria-pressed', String(k.feed)); evBtn.setAttribute('aria-pressed', String(k.ev)); todayBtn.setAttribute('aria-pressed', String(k.today));
     evBtn.hidden = !pushInfo.evAlerts; $('#sPushEvNote', box).hidden = !pushInfo.evAlerts;
+    // 오늘 일정(1.18.0): 그걸 아는 연결 코드일 때만. 켜면 이 폰 주인을 고르는 칸이 보임
+    todayBtn.hidden = !pushInfo.todayAlerts; todayBox.hidden = !pushInfo.todayAlerts || !k.today;
+    whoBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.who === who)));
+    $('#sPushWhoNote', box).textContent = who ? `${who} 일정과 ${cfg.babyName || '아기'}, 같이 일정을 알려 줘요.` : '이 폰 주인을 골라야 오늘 일정 알림이 와요.';
   };
+  // 켜져 있으면 바뀐 값을 연결 코드에 다시 등록
+  const reSub = async (btn) => {
+    if (!pushWanted()) return;
+    btn.disabled = true;
+    try { await pushOn(); }
+    catch (e) { msg.textContent = e.code === 'offline' || e.code === 'network' ? '인터넷에 연결되지 않아 바꾸지 못했어요. 연결된 뒤 다시 눌러 주세요.' : '알림 설정을 바꾸지 못했어요. 잠시 뒤 다시 눌러 주세요.'; }
+    btn.disabled = false;
+  };
+  whoBtns.forEach((b) => b.addEventListener('click', () => {
+    if (pushWho() === b.dataset.who) return;
+    store.set('pushWho', b.dataset.who);
+    paintKinds(); swCfg(); reSub(b);
+  }));
   const toggleKind = async (key, btn) => {
     store.set(key, !(store.get(key, true) !== false));
     paintKinds(); swCfg();
@@ -5107,6 +5136,7 @@ function pushSettings(box) {
   };
   feedBtn.addEventListener('click', () => toggleKind('pushFeedOn', feedBtn));
   evBtn.addEventListener('click', () => toggleKind('pushEvOn', evBtn));
+  todayBtn.addEventListener('click', () => toggleKind('pushTodayOn', todayBtn));
   paintKinds();
   onBtn.addEventListener('click', async () => {
     onBtn.disabled = true;
