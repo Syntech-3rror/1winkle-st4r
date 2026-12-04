@@ -724,6 +724,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .cempty{margin:10px 0 0;font-size:14px;color:var(--muted)}
 .cfoot{margin:16px 2px 8px;font-size:13px;color:var(--muted)}
+.cfullrow{margin-top:0;text-align:center}
 .cload{margin:28px 2px;font-size:15px;color:var(--muted);text-align:center}
 .ctable{width:100%;border-collapse:collapse;margin-top:8px;font-size:14px}
 .ctable th{position:sticky;top:56px;z-index:2;background:var(--surface);padding:8px 3px 6px;font-size:12px;font-weight:400;color:var(--muted);text-align:right;line-height:1.2;box-shadow:0 1px 0 var(--line);white-space:nowrap}
@@ -812,7 +813,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.20.1';
+const VERSION = '1.21.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -924,7 +925,7 @@ function setFoods(list) {
   scheduleSync();
 }
 
-const saveCfg = () => { store.set('config', cfg); swCfg(); };   // 서비스워커용 사본도(막수 알림)
+const saveCfg = () => { store.set('config', cfg); swCfg(); chartScopeCheck(); };   // 가족 코드나 연결 주소가 바뀌면 폰에 저장한 그래프 기록을 지움(1.21.0)   // 서비스워커용 사본도(막수 알림)
 const saveRecords = () => store.set('records', records);
 const saveOutbox = () => store.set('outbox', outbox);
 
@@ -1064,6 +1065,7 @@ function queue(op) {
   outbox = outbox.filter((o) => o.id !== op.id);
   outbox.push(op);
   saveOutbox();
+  if (chartUI) setTimeout(chartRepaintKeep, 0);   // 그래프가 열려 있으면 이 폰에서 고친 기록을 바로(1.21.0)
 }
 function putRecord(rec) {
   const now = new Date().toISOString();
@@ -1195,6 +1197,7 @@ async function sync() {
       const res = await api('batch', { ops:batch.map((o) => (o.op === 'save' ? { op:'save', record:o.record } : { op:'delete', id:o.id })) });
       const sent = new Set(batch);
       outbox = outbox.filter((o) => !sent.has(o));
+      chartApplyLocal(batch, res.results);   // 받아 둔 그래프 기록에도(1.21.0)
       (res.results || []).forEach((x) => { if (!x.ok && x.error === 'bad_type') { const o = batch.find((b) => b.id === x.id); if (o) later.push(o); } });
       saveOutbox();
       if (res.results && res.results.some((x) => !x.ok)) console.warn('일부 기록을 시트가 받지 않았어요', res.results);
@@ -2851,6 +2854,132 @@ const saveChartPrefs = () => store.set('chartPrefs', chartPrefs);
 if (chartPrefsFix && !PREVIEW) saveChartPrefs();
 const asTable = (key) => !!chartPrefs.tables[key];
 let chartAll = null, chartBusy = false, chartErr = '', chartUI = null, chartResize = 0;
+/* ---------- 그래프 기록 저장(1.21.0) ----------
+   시트의 기록 전체를 한 번 받아 IndexedDB 'babylog-recs'에 두고(연결 코드가 매긴 번호 seq, 손고침 표시 edit, 받은 시각 fullAt과 같이),
+   그래프를 열면 저장된 것으로 바로 그린 뒤 연결 코드의 recLog로 그 번호 뒤에 바뀐 것만 받아 덧붙임. 바뀐 게 있을 때만 다시 그림.
+   전체를 다시 받는 때: 처음, recLog가 full(번호가 오래됨, 시트를 손으로 고침), 받은 지 하루가 지남, 예전 연결 코드(seq 없음), '기록 전체 다시 받기'.
+   저장이 안 되거나 깨졌거나 인터넷이 없으면 예전처럼(메모리에만, 받은 것만). 가족 코드나 연결 주소가 바뀌면 지움 */
+const RC_DB = 'babylog-recs', RC_DAY = 24 * 3600 * 1000;
+let chartCacheTried = false, chartCacheLoading = false, chartQuiet = false, chartForce = false, rcChain = Promise.resolve();
+const rcScope = () => `${cfg.apiUrl}\n${cfg.code}`;
+function rcDb() {
+  return new Promise((ok, no) => {
+    const r = indexedDB.open(RC_DB, 1);
+    r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('kv')) r.result.createObjectStore('kv'); };
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => no(r.error);
+  });
+}
+async function rcDo(mode, fn) {
+  const db = await rcDb();
+  try {
+    return await new Promise((ok, no) => {
+      const tx = db.transaction('kv', mode), q = fn(tx.objectStore('kv'));
+      tx.oncomplete = () => ok(q && q.result);
+      tx.onerror = () => no(tx.error);
+      tx.onabort = () => no(tx.error);
+    });
+  } finally { db.close(); }
+}
+const rcRead = () => rcDo('readonly', (os) => os.get('recs')).catch(() => null);
+const rcDrop = () => rcDo('readwrite', (os) => os.delete('recs')).catch(() => null);
+const rcOk = (v) => !!v && v.v === 1 && typeof v.scope === 'string' && Array.isArray(v.list) && typeof v.fullAt === 'number' && isFinite(v.fullAt)
+  && (v.seq === null || (typeof v.seq === 'number' && v.seq >= 0)) && v.list.every((r) => r && typeof r.id === 'string' && typeof r.date === 'string' && typeof r.time === 'string' && typeof r.type === 'string');
+function rcSave() {
+  if (!chartAll || PREVIEW || !connected()) return;
+  const v = { v:1, scope:chartAll.scope, seq:chartAll.seq, edit:chartAll.edit, fullAt:chartAll.fullAt, at:chartAll.at, list:chartAll.list };
+  rcChain = rcChain.then(() => rcDo('readwrite', (os) => os.put(v, 'recs'))).catch((e) => console.warn('그래프 기록을 폰에 저장하지 못했어요', e));
+}
+let rcLoadP = null;
+function chartCacheLoad() {   // 한 번만 읽음(앱을 열 때 미리 읽기와 그래프 열기가 겹쳐도 같은 것을 기다림)
+  if (chartAll || chartCacheTried || PREVIEW || !connected()) return rcLoadP || Promise.resolve();
+  chartCacheTried = true;
+  rcLoadP = rcLoadOnce();
+  return rcLoadP;
+}
+async function rcLoadOnce() {
+  const v = await rcRead();
+  if (!v || chartAll) return;
+  if (!rcOk(v)) { console.warn('폰에 저장한 그래프 기록이 깨져서 버리고 새로 받아요'); await rcDrop(); return; }
+  if (v.scope !== rcScope()) { await rcDrop(); return; }   // 가족 코드나 연결 주소가 바뀜
+  chartAll = { scope:v.scope, list:v.list, seq:v.seq, edit:v.edit == null ? null : String(v.edit), fullAt:v.fullAt, at:v.at };
+}
+function chartScopeCheck() {
+  try {
+    if (chartAll && chartAll.scope !== rcScope()) { chartAll = null; chartCacheTried = false; }
+    rcRead().then((v) => { if (v && (!rcOk(v) || v.scope !== rcScope())) rcDrop(); });
+  } catch (e) { /* 앱을 처음 그리는 중 */ }
+}
+// 기록 하나를 받아 둔 목록에 넣거나 빼고 바뀌었으면 true
+function chartPut(map, op) {
+  if (op.op === 'delete') return map.delete(String(op.id));
+  if (!op.record || !op.record.id) return false;
+  const r = normalize(op.record), o = map.get(r.id);
+  if (o && JSON.stringify(o) === JSON.stringify(r)) return false;
+  map.set(r.id, r);
+  return true;
+}
+function chartApplyOps(ops) {
+  const map = new Map(chartAll.list.map((r) => [r.id, r]));
+  let n = 0;
+  (ops || []).forEach((op) => { if (chartPut(map, op)) n++; });
+  if (n) chartAll.list = Array.from(map.values());
+  return n;
+}
+// 이 폰에서 보낸 기록(시트가 받은 것만)을 받아 둔 목록에 바로. 번호는 그대로(다음 recLog에 같은 것이 또 와도 그대로)
+function chartApplyLocal(batch, results) {
+  if (!chartAll) return;
+  const bad = new Set((results || []).filter((x) => !x.ok).map((x) => x.id));
+  if (chartApplyOps(batch.filter((o) => !bad.has(o.id)).map((o) => (o.op === 'save' ? { op:'save', record:o.record } : { op:'delete', id:o.id })))) rcSave();
+}
+async function chartFull(why) {
+  const res = await api('sync', { from:'2000-01-01', to:'9999-12-31' });
+  const list = (res.records || []).map(normalize), old = chartAll;
+  let diff = 1;
+  if (old) {
+    const om = new Map(old.list.map((r) => [r.id, JSON.stringify(r)]));
+    diff = 0;
+    list.forEach((r) => { if (om.get(r.id) !== JSON.stringify(r)) diff++; om.delete(r.id); });
+    diff += om.size;
+    console.info(`그래프 기록 전체를 다시 받았어요(${why}): 저장된 것과 ${diff}건 달랐어요`);
+  }
+  chartAll = { scope:rcScope(), list, seq:typeof res.logSeq === 'number' ? res.logSeq : null, edit:res.recEdit == null ? null : String(res.recEdit), fullAt:Date.now(), at:Date.now() };
+  rcSave();
+  return diff;
+}
+// 바뀐 것만 받기. 0이면 바뀐 것 없음
+async function chartDelta() {
+  let res = null;
+  try { res = await api('recLog', { since:chartAll.seq, edit:chartAll.edit }); }
+  catch (e) { if (e.code !== 'unknown_action') throw e; }   // 예전 연결 코드
+  if (!res) { chartAll.seq = null; return chartFull('old-script'); }
+  if (res.full) return chartFull(`recLog ${res.why || ''}`.trim());
+  const n = chartApplyOps(res.ops);
+  const moved = res.seq !== chartAll.seq;
+  chartAll.seq = res.seq; chartAll.edit = res.edit == null ? null : String(res.edit); chartAll.at = Date.now();
+  if (n || moved) rcSave();
+  return n;
+}
+// 그래프를 새 기록으로 다시 그릴 때 스크롤, 눌러 둔 점, 패턴의 주와 막대를 그대로(기간 칩과 표는 chartPrefs라 그대로)
+const wires = [];
+function chartRepaintKeep() {
+  const ui = chartUI;
+  if (!ui || !ui.body.isConnected) return;
+  const sc = ui.body.closest('.sheet-body'), top = sc ? sc.scrollTop : 0;
+  const tag = (w, cnt) => { const c = w.svg.closest('[data-card]'), k = c ? c.dataset.card : ''; cnt[k] = (cnt[k] || 0) + 1; return `${k}#${cnt[k]}`; };
+  const saved = {}, c1 = {};
+  wires.forEach((w) => { if (!w.svg.isConnected) return; const t = tag(w, c1); if (w.st.cur != null) saved[t] = w.st.toKey ? w.st.toKey(w.st.cur) : w.st.cur; });
+  wires.length = 0;
+  paintCharts();
+  if (sc) sc.scrollTop = top;
+  const c2 = {};
+  wires.forEach((w) => {
+    if (!w.svg.isConnected) return;
+    const t = tag(w, c2);
+    if (!(t in saved) || saved[t] == null) return;
+    try { const k = w.st.fromKey ? w.st.fromKey(saved[t]) : saved[t]; if (k != null) w.st.pick(k); } catch (e) { /* 그 점이 없어짐 */ }
+  });
+}
 const CL = 38, CR = 6;   // 그래프 왼쪽(눈금 글자)과 오른쪽 여백
 
 const f2 = (n) => Math.round(n * 100) / 100;
@@ -3026,6 +3155,9 @@ function wire(svg, hit, onPick, state) {
   let down = null;
   const at = (e) => { const r = svg.getBoundingClientRect(); return hit(e.clientX - r.left, e.clientY - r.top); };
   const set = (k) => { if (k === st.cur) return; st.cur = k; onPick(k); };
+  st.pick = set;
+  if (wires.length > 60) { const live = wires.filter((w) => w.svg.isConnected); wires.length = 0; wires.push(...live); }
+  wires.push({ svg, st });   // 다시 그릴 때 눌러 둔 점을 되살리려고(1.21.0)
   svg.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') { set(at(e)); return; }
     down = { x:e.clientX, y:e.clientY, scrub:false };
@@ -3850,7 +3982,7 @@ function patTap(m) {
 }
 function paintPattern(ui, list, W) {
   const t = todayStr(), sun = ui.patWeek, lay = patLayout(list, sun, W), { items, gaps, levels } = lay;
-  ui.note.innerHTML = `${chartBusy ? '<p class="cnote"><span></span><b>업데이트 중</b></p>' : ''}${srcNote()}`;
+  ui.note.innerHTML = `${chartBusy ? '<p class="cnote cbusy"><span></span><b>업데이트 중</b></p>' : ''}${srcNote()}`;
   ui.content.innerHTML = '';
   const sec = card('주간 패턴', `${md(sun)} ~ ${md(addDays(sun, 6))}`);
   sec.dataset.card = 'pat';
@@ -3874,14 +4006,14 @@ function paintPattern(ui, list, W) {
     });
     return best;
   };
-  wire(svg, hit, (k) => {
+  wire(svg, hit, (k) => {   // 다시 그릴 때는 기록 id로 같은 막대를 찾음(1.21.0)
     svg.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel'));
     if (k == null) { idle(); return; }
     const el = svg.querySelector(`.pb[data-i="${k}"], .psq[data-i="${k}"]`);
     if (el) el.classList.add('sel');
     const tx = patTap(items[k]);
     ro.set(tx.label, esc(tx.value));
-  });
+  }, { cur:null, toKey:(k) => (items[k] ? items[k].r.id : null), fromKey:(id) => { const i = items.findIndex((m) => m.r.id === id); return i < 0 ? null : i; } });
   // 범례: 그 주에 있는 것만
   const has = (f) => items.some(f), lg = [];
   if (levels) levels.ranges.forEach((x) => lg.push(`<span><i class="swatch pbox" style="background:var(--pf${x.lv})"></i>${x.lo === x.hi ? nf(x.lo, 1) : `${nf(x.lo, 1)}~${nf(x.hi, 1)}`}ml</span>`));
@@ -3910,7 +4042,7 @@ function paintGrowth(ui, list, W) {
   const sex = babySex(), birth = babyBirth(), t = todayStr();
   const period = chartPrefs.grow;
   const notes = [];
-  if (chartBusy) notes.push('<p class="cnote"><span></span><b>업데이트 중</b></p>');
+  if (chartBusy) notes.push('<p class="cnote cbusy"><span></span><b>업데이트 중</b></p>');
   notes.push(srcNote());
   if (!sex || !birth) notes.push(`<p class="cnote">설정에서 ${!sex && !birth ? '생일과 성별을' : !sex ? '성별을' : '생일을'} 넣으면 WHO 기준선이 같이 보여요.</p>`);
   const has = list.some((r) => (r.type === '체중' || r.type === '키') && hasAmount(r));
@@ -3927,14 +4059,16 @@ function paintCharts() {
   if (!ui || !ui.body.isConnected) return;
   if (connected() && !chartAll && chartBusy) {
     ui.note.innerHTML = '';
-    ui.content.innerHTML = '<p class="cload">시트에서 기록을 불러오고 있어요.</p>';
+    ui.content.innerHTML = chartCacheLoading ? '' : '<p class="cload">시트에서 기록을 불러오고 있어요.</p>';   // 폰에 저장한 기록을 읽는 잠깐은 빈 화면(1.21.0)
     return;
   }
+  ui.paints = (ui.paints || 0) + 1;
+  ui.body.dataset.paints = ui.paints;   // 시험: 다시 그린 횟수
   const list = chartRecords();
   const W = Math.max(240, Math.floor(ui.content.clientWidth || 320));
   ui.w = W;
-  if (ui.mode === 'grow') { paintGrowth(ui, list, W); return; }   // 성장(1.19.0)
-  if (ui.mode === 'pat') { paintPattern(ui, list, W); return; }   // 주간 패턴(1.20.0)
+  if (ui.mode === 'grow') { paintGrowth(ui, list, W); chartTail(ui); return; }   // 성장(1.19.0)
+  if (ui.mode === 'pat') { paintPattern(ui, list, W); chartTail(ui); return; }   // 주간 패턴(1.20.0)
   const today = todayStr();
   const pk = chartPrefs.period === 'week' || chartPrefs.period === 'month' ? chartPrefs.period : '';
   const bk = pk ? periodBuckets(list, pk, today) : null;   // 주별, 월별(1.20.0)
@@ -3960,28 +4094,58 @@ function paintCharts() {
   const range = bk
     ? `${pk === 'week' ? `${mdShort(bk[0].from)} ~ ${mdShort(bk[bk.length - 1].to)}, 주마다(일요일부터)` : `${bk[0].name} ~ ${bk[bk.length - 1].name}, 달마다`} 하루 평균`
     : `${md(from)} ~ ${md(to)}${ctx.smooth ? ', 굵은 선은 7일 평균' : ''}`;
-  let note = `<p class="cnote"><span>${esc(range)}</span>${chartBusy ? '<b>업데이트 중</b>' : ''}</p>`;
+  let note = `<p class="cnote"><span>${esc(range)}</span>${chartBusy ? '<b class="cbusy">업데이트 중</b>' : ''}</p>`;
   if (bk) note += '<p class="cnote">오늘은 빼고, 기록이 있는 날만 평균해요. 속이 빈 점은 아직 진행 중이에요.</p>';
   note += srcNote();
   ui.note.innerHTML = note;
   ui.content.innerHTML = '';
+  const tc = tempCard(tempCtx);
+  if (ui.tempFirst) ui.content.appendChild(tc);   // 발열 카드의 체온 그래프 버튼으로 열면 맨 위(1.21.0)
   FEED_METRICS.forEach((m) => ui.content.appendChild(trendCard(ctx, m)));
-  ui.content.append(diaperCard(ctx), tempCard(tempCtx), foodCard(ctx));   // 체중과 키는 '성장'으로 옮김(1.19.0)
+  ui.content.append(diaperCard(ctx));
+  if (!ui.tempFirst) ui.content.append(tc);
+  ui.content.append(foodCard(ctx));   // 체중과 키는 '성장'으로 옮김(1.19.0)
   ui.content.appendChild(h('p', { class:'cfoot' }, (bk ? '주별과 월별은 날마다의 값을 기록이 있는 날만 평균해요. 오늘은 하루가 안 끝나서 빼요.' : '수유와 소변, 대변, 이유식 그래프는 하루가 다 끝난 어제까지 그리고, 표에는 오늘도 넣어요.') + ' 체온과 해열제는 발열 기간(1차, 2차)별로 보여줘요. 카드마다 제목 옆 \'표로 보기\'로 표를 볼 수 있어요. 체중과 키는 맨 위 \'성장\'에서 봐요.'));
+  chartTail(ui);
+}
+// 맨 아래 '기록 전체 다시 받기'(1.21.0): 폰에 저장한 것을 버리고 시트에서 전부 새로
+function chartTail(ui) {
+  if (PREVIEW || !connected()) return;
+  const b = h('button', { class:'text-btn cfull', type:'button' }, '기록 전체 다시 받기');
+  b.addEventListener('click', () => { if (chartBusy) chartForce = true; else loadCharts(true); });
+  ui.content.appendChild(h('p', { class:'cfoot cfullrow' }, ''));
+  ui.content.lastChild.appendChild(b);
 }
 
-async function loadCharts() {
-  if (!connected() || chartBusy) return;
+async function loadCharts(force) {
+  if (!connected() || chartBusy || PREVIEW) return;
   chartBusy = true;
+  const err0 = chartErr;
+  let n = 0;
   try {
-    const res = await api('sync', { from:'2000-01-01', to:'9999-12-31' });
-    chartAll = { at:Date.now(), list:(res.records || []).map(normalize) };
+    if (force) {
+      chartAll = null; chartCacheTried = true; chartQuiet = false;
+      await rcChain; await rcDrop();
+      paintCharts();   // 불러오고 있어요
+    } else if (!chartAll) {
+      chartCacheLoading = true;
+      try { await chartCacheLoad(); } finally { chartCacheLoading = false; }
+      chartQuiet = !!chartAll;
+      paintCharts();   // 저장된 기록이 있으면 바로 그림, 없으면 불러오고 있어요
+    } else chartQuiet = true;
+    if (!chartAll) n = await chartFull('first');
+    else if (chartAll.seq == null) n = await chartFull('no-seq');   // 예전 연결 코드에서 받은 것
+    else if (Date.now() - chartAll.fullAt >= RC_DAY || Date.now() < chartAll.fullAt) n = await chartFull('day');   // 하루에 한 번은 전체
+    else n = await chartDelta();
     chartErr = '';
   } catch (e) {
     chartErr = e.code || 'network';
   } finally {
-    chartBusy = false;
-    paintCharts();
+    const wasQuiet = chartQuiet;
+    chartBusy = false; chartQuiet = false;
+    if (n || chartErr !== err0 || !wasQuiet) chartRepaintKeep();   // 바뀐 게 없으면 다시 그리지 않음
+    else if (chartUI) chartUI.note.querySelectorAll('.cbusy').forEach((e) => e.remove());   // '업데이트 중'만 지움
+    if (chartForce) { chartForce = false; loadCharts(true); }
   }
 }
 
@@ -3992,7 +4156,7 @@ function openCharts(mode) {
   const body = h('div');
   const bar = h('div', { class:'cbar' });
   const note = h('div'), content = h('div');
-  const ui = { body, note, content, w:0, mode:mode === 'grow' || fromInput ? 'grow' : 'rec' };
+  const ui = { body, note, content, w:0, mode:mode === 'grow' || fromInput ? 'grow' : 'rec', tempFirst:mode === 'temp' };   // temp: 발열 카드에서 열면 체온 카드를 맨 위(1.21.0)
   ui.patWeek = weekSun(todayStr());   // 주간 패턴은 열 때마다 이번 주부터
   const drawBar = () => {
     bar.innerHTML = '';
@@ -7032,6 +7196,7 @@ function boot() {
   $('#settingsBtn').innerHTML = icon('gear');
   $('#chartBtn').innerHTML = icon('chart');
   $('#chartBtn').addEventListener('click', () => openCharts());
+  setTimeout(() => { if (!chartUI && !chartAll) chartCacheLoad().catch(() => {}); }, 1500);   // 그래프를 처음 열 때 바로 그리게(1.21.0)
   $('#prevDay').innerHTML = icon('left');
   $('#nextDay').innerHTML = icon('right');
   $('#dock').addEventListener('click', (e) => { const b = e.target.closest('.add'); if (!b) return; const t = b.dataset.type; if (t === '키체중') openGrowth(); else if (t === '백색소음') openNoise(); else openRecord(t); });
@@ -7041,7 +7206,7 @@ function boot() {
     if (b.dataset.act === 'end') openRecord('발열');
     else if (b.dataset.act === 'chart') {
       if (b.dataset.ep) { chartPrefs.fever = b.dataset.ep; saveChartPrefs(); }   // 지난 날짜 카드는 그 발열 기간 그래프로
-      openCharts();
+      openCharts('temp');   // 체온 카드를 맨 위에(1.21.0)
     }
   });
   $('#evs').addEventListener('click', (e) => {
