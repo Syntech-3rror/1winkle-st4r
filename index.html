@@ -47,6 +47,7 @@
   --ok:#2E9B62;--warn:#D98A12;--danger:#C23B33;
   --fever-red:#E03E3E;--fever-blue:#2D6CDF;--food:#D2622F;--photo:#C9467A;
   --cv-feed:#C2770F;--cv-pee:#2F7FC1;--cv-poo:#A8621A;--cv-food:#D2622F;--cv-grow:#0B8C7F;--cv-red:#E03E3E;--cv-blue:#2D6CDF;
+  --pf1:#F6E3C1;--pf2:#EAC06F;--pf3:#A35F08;--pf4:#6B3D04;--pt1:#4A2F05;--pt2:#3D2604;--pt3:#FFFFFF;--pt4:#FFFFFF;--pf1e:#DDB574;--pfood:#B4501F;--pfood-t:#FFFFFF;
   --font:"Nunito","Cafe24Ssurround",system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
   --p-baby:#E39A2D;--p-dad:#3B6FD4;--p-mom:#D85C8A;--p-all:#2B8C4E;
   --cb-baby:var(--p-baby);--cb-dad:var(--p-dad);--cb-mom:var(--p-mom);--cb-all:#27854A;--ci-baby:#1D1D1F;--ci-dad:#fff;--ci-mom:#1D1D1F;--ci-all:#fff;
@@ -61,6 +62,7 @@
     --ok:#6FD39A;--warn:#FFB547;--danger:#FF7D73;
     --fever-red:#FF7B72;--fever-blue:#7DB0FF;--food:#FFA27A;--photo:#FF96BD;
     --cv-feed:#C4861A;--cv-pee:#4A95DB;--cv-poo:#C77B33;--cv-food:#D9733D;--cv-grow:#16A091;--cv-red:#E5554F;--cv-blue:#4F8FE8;
+    --pf1:#4A3A22;--pf2:#7D5A22;--pf3:#D49A3A;--pf4:#F5C46E;--pt1:#F6E7C8;--pt2:#FFF4DF;--pt3:#1B1407;--pt4:#1B1407;--pf1e:#7A6236;--pfood:#D9733D;--pfood-t:#1B1407;
     --p-baby:#D99A35;--p-dad:#5C88EE;--p-mom:#DB6A9C;--p-all:#2C9560;
     --cb-all:var(--p-all);--ci-baby:#131A2C;--ci-dad:#131A2C;--ci-mom:#131A2C;--ci-all:#131A2C;
 }
@@ -688,7 +690,23 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 .chart .pdw.sun{fill:var(--danger)}
 .chart .pdw.sat{fill:var(--pee)}
 .swatch.sq{border-radius:2px}
-.swatch.tri{width:11px;height:10px;border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.phead{position:sticky;top:56px;z-index:2;margin:0 -18px;padding:0 18px;background:var(--surface);box-shadow:0 1px 0 var(--line)}
+.phead .readout{margin-top:4px}
+.chart .pnight{fill:var(--ink);opacity:.06}
+.chart .plong{fill:var(--cv-feed);opacity:.16}
+.chart .pb{stroke:none}
+.chart .pb.l1{fill:var(--pf1);stroke:var(--pf1e);stroke-width:1}
+.chart .pb.l2{fill:var(--pf2)}.chart .pb.l3{fill:var(--pf3)}.chart .pb.l4{fill:var(--pf4)}
+.chart .pb.none{fill:var(--surface);stroke:var(--cv-feed);stroke-width:1.5}
+.chart .pb.food{fill:var(--pfood)}
+.chart .pb.sel,.chart .psq.sel{stroke:var(--ink);stroke-width:2}
+.chart .pbn{font-size:11px;font-family:"Nunito",var(--font);font-weight:800;pointer-events:none}
+.chart .pbn.l1{fill:var(--pt1)}.chart .pbn.l2{fill:var(--pt2)}.chart .pbn.l3{fill:var(--pt3)}.chart .pbn.l4{fill:var(--pt4)}.chart .pbn.food{fill:var(--pfood-t)}
+.chart .psq.pee{fill:var(--cv-pee)}.chart .psq.poo{fill:var(--cv-poo)}.chart .psq.plain{fill:var(--muted)}
+.chart .pgap{fill:var(--muted);font-size:10px;font-family:"Nunito",var(--font);font-weight:600;pointer-events:none}
+.chart .pgap.long{fill:var(--ink);font-weight:800}
+.swatch.pbox{width:16px;height:10px;border-radius:2px}
+.swatch.pout{background:var(--surface);box-shadow:inset 0 0 0 1.5px var(--cv-feed)}
 .pdays{list-style:none;margin:10px 0 0;padding:0}
 .pdays li{display:flex;justify-content:space-between;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line);font-size:14px}
 .pdays li:last-child{border-bottom:0}
@@ -794,7 +812,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.20.0';
+const VERSION = '1.20.1';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -3672,66 +3690,220 @@ function srcNote() {
   return '';
 }
 
-/* ---------- 주간 패턴(1.20.0) ---------- */
-/* 한 주(일요일부터)를 요일 칸(왼쪽 일요일, 오른쪽 토요일)과 시각(위 0시, 아래 24시)으로 그림.
-   기록 시각에 수유는 점, 소변과 대변은 네모(대변이 있으면 대변 색), 이유식은 세모. 한 칸 안에서 수유는 왼쪽, 기저귀는 가운데, 이유식은 오른쪽.
-   아래에 날마다 수유 횟수와 양. 오늘이 든 주보다 뒤로는 못 감 */
+/* ---------- 주간 패턴(1.20.0, 1.20.1에 다시 그림) ---------- */
+/* 한 주(일요일부터)를 요일 칸(왼쪽 일요일)과 시각(위 0시, 아래 24시)으로 그림.
+   1.20.1: 수유는 칸 너비를 거의 다 쓰는 가로 막대(위 끝이 기록 시각)이고 안에 ml 숫자. 색은 그 주 수유량 최소~최대를 4단계로(많을수록 진하게), 양이 없으면 테두리만.
+   같은 날 이어진 수유 막대 사이 빈 곳 가운데에 간격(3:10). 2시간 30분 안이면 안 적음. 그날 가장 긴 간격은 굵게 쓰고 두 막대 사이를 옅게 칠함.
+   자정을 넘는 간격(전날 마지막 수유에서 그날 첫 수유)은 그날 칸 맨 위에. 18시간 넘는 간격은 기록 누락으로 보고 뺌(그래프 계산과 같음).
+   칸 오른쪽 좁은 줄에 소변(파랑), 대변(갈색), 기저귀만(회색) 네모. 이유식은 수유와 같은 막대에 이유식 색, 안에 g.
+   막대끼리 겹치면 뒤 막대를 겹치지 않을 만큼 내림(네모도). 2시간마다 눈금, 밤 시간(막수 알림 설정, 없으면 오후 9시~오전 7시)은 옅게.
+   막대나 네모를 누르면 위 글 칸에 시각과 내용. 요일 줄과 글 칸은 스크롤해도 위에 붙어 있음. 아래에 날마다 수유 횟수와 양 */
 const PAT_KINDS = { '수유':'feed', '소변대변':'diaper', '이유식':'food' };
-function patMarks(list, sun) {
-  const end = addDays(sun, 6), out = [];
-  list.forEach((r) => {
-    const k = PAT_KINDS[r.type];
-    if (!k || r.date < sun || r.date > end) return;
-    out.push({ r, day:daysBetween(sun, r.date), min:minOf(r.time), kind:k,
-      color:k === 'feed' ? 'cv-feed' : k === 'food' ? 'cv-food' : r.poo ? 'cv-poo' : r.pee ? 'cv-pee' : 'muted' });
-  });
-  return out.sort((a, b) => a.day - b.day || a.min - b.min);
+const PAT = { HH:26, T:8, BH:16, SQ:7, HEAD:34, GAP_MIN:150, GAP_MAX:18 * 60 };
+const patAmt = (r) => { const v = Number(r.amount); return hasAmount(r) && v > 0 ? v : 0; };
+const patGapText = (m) => `${Math.floor(m / 60)}:${pad(m % 60)}`;
+// 수유량 4단계: 그 주 최소~최대를 똑같이 넷으로. 모두 같으면 셋째 단계 하나
+function patLevels(ams) {
+  if (!ams.length) return null;
+  const min = Math.min(...ams), max = Math.max(...ams);
+  if (max === min) return { min, max, lv:() => 3, ranges:[{ lv:3, lo:min, hi:max }] };
+  const step = (max - min) / 4;
+  const lv = (v) => Math.min(4, Math.floor((v - min) / step) + 1);
+  const ranges = [];
+  for (let i = 1; i <= 4; i++) {
+    const lo = i === 1 ? min : Math.ceil(min + step * (i - 1)), hi = i === 4 ? max : Math.ceil(min + step * i) - 1;
+    if (lo <= hi) ranges.push({ lv:i, lo, hi });
+  }
+  return { min, max, lv, ranges };
 }
-function patGrid(W, sun, marks) {
-  const L = 30, R = 4, T = 34, HH = 14, GH = 24 * HH, H = T + GH + 6, cw = (W - L - R) / 7, t = todayStr();
+// 칸 나누기: 막대 안 숫자가 다 들어가게. 글자는 줄이지 않고 왼쪽 시각 자리, 오른쪽 줄, 여백을 줄임
+function patGeom(W, need) {
+  let g;
+  for (const [L, lane, gl, gr] of [[28, 9, 1, 2], [24, 8, 1, 1], [22, 7, 0.5, 1]]) {
+    const cw = (W - L - 2) / 7;
+    g = { L, lane, gl, gr, cw, bw:cw - lane - gl - gr };
+    if (g.bw >= need) break;
+  }
+  return g;
+}
+function patQuiet() {
+  const p = pushInfo, ok = (v) => /^\d{2}:\d{2}$/.test(v || '');
+  return p && ok(p.quietStart) && ok(p.quietEnd) && p.quietStart !== p.quietEnd ? [p.quietStart, p.quietEnd] : ['21:00', '07:00'];
+}
+/* 그 주 그림의 자리와 값을 계산(그리기와 시험이 같이 씀).
+   items: { r, day, min, kind, x, y, w, h, lv, txt, prev(앞 수유 기록) }, gaps: { day, min, cross, long, top, bot, ty(글 y, 없으면 null) } */
+function patLayout(list, sun, W) {
+  const end = addDays(sun, 6), P = PAT;
+  const feeds = list.filter((r) => r.type === '수유').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || String(a.id).localeCompare(String(b.id)));
+  const prevOf = new Map();
+  feeds.forEach((r, i) => prevOf.set(r, i ? feeds[i - 1] : null));
+  const items = [];
+  list.forEach((r) => { const k = PAT_KINDS[r.type]; if (k && r.date >= sun && r.date <= end) items.push({ r, day:daysBetween(sun, r.date), min:minOf(r.time), kind:k }); });
+  items.sort((a, b) => a.day - b.day || a.min - b.min || (a.kind === 'feed' ? 0 : 1) - (b.kind === 'feed' ? 0 : 1) || String(a.r.id).localeCompare(String(b.r.id)));
+  const levels = patLevels(items.filter((m) => m.kind === 'feed' && patAmt(m.r)).map((m) => patAmt(m.r)));
+  items.forEach((m) => {
+    const v = patAmt(m.r);
+    if (m.kind === 'feed') { m.lv = v ? levels.lv(v) : 0; m.txt = v ? String(Math.round(v * 10) / 10) : ''; m.prev = prevOf.get(m.r); }
+    else if (m.kind === 'food') m.txt = v ? `${Math.round(v * 10) / 10}g` : '';
+  });
+  const gapOf = (m) => Math.round((toDate(m.r.date, m.r.time) - toDate(m.prev.date, m.prev.time)) / 60000);
+  // 막대 안 숫자와 간격 글(굵게 쓸 수도 있어 넉넉히)이 다 들어갈 너비
+  const need = Math.max(0, ...items.map((m) => (m.txt ? m.txt.length * 6.4 + 3 : 0)),
+    ...items.map((m) => { if (m.kind !== 'feed' || !m.prev) return 0; const gm = gapOf(m); return gm >= P.GAP_MIN && gm <= P.GAP_MAX ? patGapText(gm).length * 5.6 : 0; }));
+  const g = patGeom(W, need), { L, cw, bw, lane, gl } = g;
+  const y0 = (min) => P.T + (min / 60) * P.HH;
+  let maxY = P.T + 24 * P.HH;
+  for (let d = 0; d < 7; d++) {
+    let bBot = -1, sBot = -1;
+    items.filter((m) => m.day === d).forEach((m) => {
+      if (m.kind === 'diaper') {
+        m.w = m.h = P.SQ; m.x = L + d * cw + cw - lane + (lane - P.SQ) / 2;
+        m.y = Math.max(y0(m.min), sBot + 1); sBot = m.y + P.SQ;
+      } else {
+        m.w = bw; m.h = P.BH; m.x = L + d * cw + gl;
+        m.y = Math.max(y0(m.min), bBot + 1); bBot = m.y + P.BH;
+      }
+      maxY = Math.max(maxY, m.y + m.h);
+    });
+  }
+  // 간격: 그날 수유마다 바로 앞 수유(전날일 수도)와. 18시간 넘으면 뺌
+  const gaps = [];
+  for (let d = 0; d < 7; d++) {
+    const bars = items.filter((m) => m.day === d && m.kind !== 'diaper');
+    const dg = [];
+    bars.forEach((m, bi) => {
+      if (m.kind !== 'feed' || !m.prev) return;
+      const min = gapOf(m);
+      if (min > P.GAP_MAX) return;
+      const cross = m.prev.date !== m.r.date;
+      // 앞 수유 막대부터 이 막대까지의 빈 곳(사이에 이유식 막대가 있으면 나눠서 가장 큰 곳)
+      let fi = -1;
+      if (!cross) for (let j = bi - 1; j >= 0; j--) if (bars[j].kind === 'feed') { fi = j; break; }
+      if (!cross && fi < 0) return;
+      const top = cross ? P.T : bars[fi].y + P.BH;
+      let best = null;
+      for (let j = cross ? -1 : fi; j < bi; j++) {
+        const a = j < 0 ? P.T : bars[j].y + P.BH, b = bars[j + 1].y;
+        if (!best || b - a > best.b - best.a) best = { a, b };
+      }
+      dg.push({ day:d, min, cross, top, bot:m.y, seg:best, to:m });
+    });
+    let lg = null;
+    dg.forEach((x) => { if (!lg || x.min > lg.min) lg = x; });
+    dg.forEach((x) => {
+      x.long = x === lg;
+      const room = x.seg.b - x.seg.a;
+      x.ty = x.min >= P.GAP_MIN && room >= 13 ? (x.cross ? x.seg.a + 11 : (x.seg.a + x.seg.b) / 2 + 3.5) : null;
+      gaps.push(x);
+    });
+  }
+  return { items, gaps, levels, g, H:Math.ceil(maxY) + 4 };
+}
+function patHead(W, sun, g) {
+  const t = todayStr();
   let s = '';
   for (let i = 0; i < 7; i++) {
-    const d = addDays(sun, i), x = L + i * cw, wd = parseD(d).getDay(), cx = f2(x + cw / 2);
-    if (d === t) s += `<rect class="ptoday" x="${f2(x + 1)}" y="0" width="${f2(cw - 2)}" height="${T + GH}" rx="6"/>`;
-    else if (d > t) s += `<rect class="pfut" x="${f2(x)}" y="${T}" width="${f2(cw)}" height="${GH}"/>`;
+    const d = addDays(sun, i), x = g.L + i * g.cw, wd = parseD(d).getDay(), cx = f2(x + g.cw / 2);
+    if (d === t) s += `<rect class="ptoday" x="${f2(x + 1)}" y="1" width="${f2(g.cw - 2)}" height="${PAT.HEAD - 2}" rx="6"/>`;
     s += `<text class="pdw${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" x="${cx}" y="14" text-anchor="middle">${WEEK[wd]}</text><text class="ax" x="${cx}" y="28" text-anchor="middle">${parseD(d).getDate()}</text>`;
   }
-  for (let hr = 0; hr <= 24; hr += 3) {
-    const yy = Math.round(T + hr * HH) + 0.5;
-    s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${L - 5}" y="${yy + 4}" text-anchor="end">${hr}시</text>`;
+  return svgWrap(W, PAT.HEAD, `${md(sun)}부터 한 주 요일`, s);
+}
+function patGrid(W, sun, lay) {
+  const { items, gaps, g, H } = lay, P = PAT, t = todayStr(), GH = 24 * P.HH, R = W - 2;
+  const yAt = (hm) => P.T + (minOf(hm) / 60) * P.HH;
+  let s = '';
+  const [qs, qe] = patQuiet(), a = yAt(qs), b = yAt(qe);
+  const night = (y1, y2) => (y2 > y1 ? `<rect class="pnight" x="${g.L}" y="${f2(y1)}" width="${f2(R - g.L)}" height="${f2(y2 - y1)}"/>` : '');
+  s += a < b ? night(a, b) : night(P.T, b) + night(a, P.T + GH);
+  for (let i = 0; i < 7; i++) if (addDays(sun, i) > t) s += `<rect class="pfut" x="${f2(g.L + i * g.cw)}" y="${P.T}" width="${f2(g.cw)}" height="${GH}"/>`;
+  for (let hr = 0; hr <= 24; hr += 2) {
+    const yy = Math.round(P.T + hr * P.HH) + 0.5;
+    s += `<line class="grid" x1="${g.L}" x2="${R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${g.L - 4}" y="${yy + 4}" text-anchor="end">${hr}시</text>`;
   }
-  for (let i = 1; i < 7; i++) { const xx = Math.round(L + i * cw) + 0.5; s += `<line class="pcol" x1="${xx}" x2="${xx}" y1="${T}" y2="${T + GH}"/>`; }
-  const off = { feed:-0.27, diaper:0, food:0.27 };
-  marks.forEach((m) => {
-    const x = L + (m.day + 0.5 + off[m.kind]) * cw, y = T + (m.min / 60) * HH, st = `fill:var(--${m.color})`;
-    const da = `data-day="${m.day}" data-min="${m.min}"`;
-    if (m.kind === 'feed') s += `<circle class="pm feed" ${da} cx="${f2(x)}" cy="${f2(y)}" r="3.5" style="${st}"/>`;
-    else if (m.kind === 'diaper') s += `<rect class="pm diaper" ${da} x="${f2(x - 3.2)}" y="${f2(y - 3.2)}" width="6.4" height="6.4" rx="1" style="${st}"/>`;
-    else s += `<path class="pm food" ${da} d="M${f2(x)} ${f2(y - 4)}L${f2(x + 4)} ${f2(y + 3)}L${f2(x - 4)} ${f2(y + 3)}Z" style="${st}"/>`;
+  for (let i = 1; i < 7; i++) { const xx = Math.round(g.L + i * g.cw) + 0.5; s += `<line class="pcol" x1="${xx}" x2="${xx}" y1="${P.T}" y2="${P.T + GH}"/>`; }
+  gaps.forEach((x) => { if (x.long && x.bot > x.top) s += `<rect class="plong" data-day="${x.day}" x="${f2(g.L + x.day * g.cw + g.gl)}" y="${f2(x.top)}" width="${f2(g.bw)}" height="${f2(x.bot - x.top)}"/>`; });
+  items.forEach((m, i) => {
+    const da = `data-i="${i}" data-day="${m.day}" data-min="${m.min}"`;
+    if (m.kind === 'diaper') {
+      const c = m.r.poo ? 'poo' : m.r.pee ? 'pee' : 'plain';
+      s += `<rect class="psq ${c}" ${da} x="${f2(m.x)}" y="${f2(m.y)}" width="${m.w}" height="${m.h}" rx="1.5"/>`;
+      return;
+    }
+    const c = m.kind === 'food' ? 'food' : m.lv ? `l${m.lv}` : 'none';
+    s += `<rect class="pb ${m.kind} ${c}" ${da} data-ml="${patAmt(m.r) || ''}" data-lv="${m.lv || ''}" x="${f2(m.x)}" y="${f2(m.y)}" width="${f2(m.w)}" height="${m.h}" rx="3"/>`;
+    if (m.txt) s += `<text class="pbn ${c}" data-i="${i}" x="${f2(m.x + m.w / 2)}" y="${f2(m.y + 12)}" text-anchor="middle">${m.txt}</text>`;
   });
-  return svgWrap(W, H, `주간 패턴: ${md(sun)}부터 한 주, 요일별 기록 시각`, s);
+  gaps.forEach((x) => { if (x.ty != null) s += `<text class="pgap${x.long ? ' long' : ''}${x.cross ? ' cross' : ''}" data-day="${x.day}" data-gap="${x.min}" x="${f2(g.L + x.day * g.cw + g.gl + g.bw / 2)}" y="${f2(x.ty)}" text-anchor="middle">${patGapText(x.min)}</text>`; });
+  return svgWrap(W, H, `주간 패턴: ${md(sun)}부터 한 주, 요일별 수유 막대와 기저귀 기록`, s);
+}
+// 누른 막대나 네모의 글
+function patTap(m) {
+  const { ap, hm } = ampm(m.r.time), wd = WEEK[parseD(m.r.date).getDay()];
+  const label = `${mdShort(m.r.date)} ${wd} ${ap} ${hm}`, v = patAmt(m.r);
+  if (m.kind === 'feed') {
+    const gap = m.prev ? `, 앞 수유에서 ${hmText(toDate(m.r.date, m.r.time) - toDate(m.prev.date, m.prev.time))}` : '';
+    return { label, value:`수유${v ? ` ${nf(v, 1)}ml` : ''}${gap}` };
+  }
+  if (m.kind === 'food') return { label, value:`이유식${v ? ` ${nf(v, 1)}g` : ''}` };
+  return { label, value:m.r.pee && m.r.poo ? '소변, 대변' : m.r.poo ? '대변' : m.r.pee ? '소변' : '기저귀만 갈았어요' };
 }
 function paintPattern(ui, list, W) {
-  const t = todayStr(), sun = ui.patWeek, marks = patMarks(list, sun);
+  const t = todayStr(), sun = ui.patWeek, lay = patLayout(list, sun, W), { items, gaps, levels } = lay;
   ui.note.innerHTML = `${chartBusy ? '<p class="cnote"><span></span><b>업데이트 중</b></p>' : ''}${srcNote()}`;
   ui.content.innerHTML = '';
   const sec = card('주간 패턴', `${md(sun)} ~ ${md(addDays(sun, 6))}`);
   sec.dataset.card = 'pat';
-  sec.appendChild(patGrid(W, sun, marks));
-  const only = marks.some((m) => m.color === 'muted');
-  sec.appendChild(h('div', { class:'legend' }, [`<span>${swatch('cv-feed', true)}수유</span>`, `<span><i class="swatch sq" style="background:var(--cv-pee)"></i>소변</span>`,
-    `<span><i class="swatch sq" style="background:var(--cv-poo)"></i>대변</span>`, only ? '<span><i class="swatch sq" style="background:var(--muted)"></i>기저귀만</span>' : '',
-    `<span><i class="swatch tri" style="background:var(--cv-food)"></i>이유식</span>`].join('')));
+  const ro = readout();
+  ro.el.classList.add('two');
+  const idle = () => ro.set('', '막대나 네모를 누르면 시각과 양이 보여요', true);
+  idle();
+  const head = h('div', { class:'phead' });
+  head.append(ro.el, patHead(W, sun, lay.g));
+  sec.appendChild(head);
+  const ch = patGrid(W, sun, lay);
+  sec.appendChild(ch);
+  const svg = ch.querySelector('svg');
+  const hit = (x, y) => {
+    let best = null, bd = Infinity;
+    items.forEach((m, i) => {
+      const tol = m.kind === 'diaper' ? 4 : 1;
+      if (x < m.x - tol || x > m.x + m.w + tol || y < m.y - tol || y > m.y + m.h + tol) return;
+      const dd = Math.abs(x - (m.x + m.w / 2)) + Math.abs(y - (m.y + m.h / 2));
+      if (dd < bd) { bd = dd; best = i; }
+    });
+    return best;
+  };
+  wire(svg, hit, (k) => {
+    svg.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel'));
+    if (k == null) { idle(); return; }
+    const el = svg.querySelector(`.pb[data-i="${k}"], .psq[data-i="${k}"]`);
+    if (el) el.classList.add('sel');
+    const tx = patTap(items[k]);
+    ro.set(tx.label, esc(tx.value));
+  });
+  // 범례: 그 주에 있는 것만
+  const has = (f) => items.some(f), lg = [];
+  if (levels) levels.ranges.forEach((x) => lg.push(`<span><i class="swatch pbox" style="background:var(--pf${x.lv})"></i>${x.lo === x.hi ? nf(x.lo, 1) : `${nf(x.lo, 1)}~${nf(x.hi, 1)}`}ml</span>`));
+  if (has((m) => m.kind === 'feed' && !m.lv)) lg.push('<span><i class="swatch pbox pout"></i>양 없는 수유</span>');
+  if (gaps.some((x) => x.long)) lg.push('<span><i class="swatch pbox" style="background:var(--cv-feed);opacity:.4"></i><b>가장 긴 간격</b></span>');
+  if (has((m) => m.kind === 'diaper' && m.r.pee && !m.r.poo)) lg.push('<span><i class="swatch sq" style="background:var(--cv-pee)"></i>소변</span>');
+  if (has((m) => m.kind === 'diaper' && m.r.poo)) lg.push('<span><i class="swatch sq" style="background:var(--cv-poo)"></i>대변</span>');
+  if (has((m) => m.kind === 'diaper' && !m.r.pee && !m.r.poo)) lg.push('<span><i class="swatch sq" style="background:var(--muted)"></i>기저귀만</span>');
+  if (has((m) => m.kind === 'food')) lg.push('<span><i class="swatch pbox" style="background:var(--pfood)"></i>이유식</span>');
+  const [qs, qe] = patQuiet(), q1 = ampm(qs), q2 = ampm(qe);
+  lg.push(`<span><i class="swatch pbox" style="background:var(--ink);opacity:.14"></i>밤 시간(${q1.ap} ${q1.hm}~${q2.ap} ${q2.hm})</span>`);
+  sec.appendChild(h('div', { class:'legend' }, lg.join('')));
   const li = [];
   for (let i = 0; i < 7; i++) {
     const d = addDays(sun, i), wd = WEEK[parseD(d).getDay()];
-    const fs = marks.filter((m) => m.day === i && m.kind === 'feed'), ml = fs.reduce((a, m) => a + (Number(m.r.amount) || 0), 0);
+    const fs = items.filter((m) => m.day === i && m.kind === 'feed'), ml = fs.reduce((a, m) => a + (Number(m.r.amount) || 0), 0);
     const v = d > t ? '<span class="pdv na">–</span>' : fs.length ? `<span class="pdv">${fs.length}회${ml ? `, ${nf(ml)}ml` : ''}</span>` : '<span class="pdv na">수유 기록 없음</span>';
     li.push(`<li${d === t ? ' class="today"' : ''}><span class="pdn">${wd} ${mdShort(d)}${d === t ? ' (오늘)' : ''}</span>${v}</li>`);
   }
   sec.appendChild(h('ul', { class:'pdays' }, li.join('')));
   ui.content.appendChild(sec);
-  ui.content.appendChild(h('p', { class:'cfoot' }, '맨 위 화살표로 지난주를 볼 수 있어요. 아래 줄은 그날 수유 횟수와 수유량이고, 오늘은 지금까지예요.'));
+  ui.content.appendChild(h('p', { class:'cfoot' }, '막대 위 끝이 수유한 시각이고, 숫자는 ml예요. 막대 사이 숫자는 수유 간격(2시간 30분이 넘을 때만)이고, 자정을 넘긴 간격은 다음 날 칸 맨 위에 적어요. 맨 위 화살표로 지난주를 볼 수 있어요. 아래 줄은 그날 수유 횟수와 수유량이고, 오늘은 지금까지예요.'));
 }
 
 function paintGrowth(ui, list, W) {
