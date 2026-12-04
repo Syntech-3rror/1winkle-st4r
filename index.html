@@ -49,6 +49,7 @@
   --cv-feed:#C2770F;--cv-pee:#2F7FC1;--cv-poo:#A8621A;--cv-food:#D2622F;--cv-grow:#0B8C7F;--cv-red:#E03E3E;--cv-blue:#2D6CDF;
   --pg1:#EEF7F1;--pg2:#DAEFE1;--pg3:#C0E3CC;--pg4:#A0D3B2;--pgt:#16351F;--py1:#FFF1D6;--py2:#FFE2A8;--py3:#FFD27A;--py4:#FFBE4D;--pyt:#3A2600;
   --pfy:#FFC4CF;--pfyt:#5A1024;--pfp:#EBC9D0;--pfpt:#3E1822;--pey:#2F8FE0;--pep:#5B8FCF;--poy:#E9822F;--pop:#D08A4C;--pstk:#FFFFFF;--plg:#EEF1F4;
+  --pfg:#B4501F;--pxb:rgba(255,255,255,0.6);--pxl:rgba(31,36,48,0.35);--pxi:rgba(31,36,48,0.85);
   --font:"Nunito","Cafe24Ssurround",system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
   --p-baby:#E39A2D;--p-dad:#3B6FD4;--p-mom:#D85C8A;--p-all:#2B8C4E;
   --cb-baby:var(--p-baby);--cb-dad:var(--p-dad);--cb-mom:var(--p-mom);--cb-all:#27854A;--ci-baby:#1D1D1F;--ci-dad:#fff;--ci-mom:#1D1D1F;--ci-all:#fff;
@@ -65,6 +66,7 @@
     --cv-feed:#C4861A;--cv-pee:#4A95DB;--cv-poo:#C77B33;--cv-food:#D9733D;--cv-grow:#16A091;--cv-red:#E5554F;--cv-blue:#4F8FE8;
     --pg1:#1F3A2A;--pg2:#2A5038;--pg3:#37684A;--pg4:#427A57;--pgt:#EAF6EE;--py1:#4A3A12;--py2:#5E4A18;--py3:#735B1F;--py4:#836723;--pyt:#FFF4D6;
     --pfy:#B0485F;--pfyt:#FFFFFF;--pfp:#6E4450;--pfpt:#F6DDE3;--pey:#5AAAF2;--pep:#6E95C9;--poy:#F0913F;--pop:#C98A55;--pstk:#1B2440;--plg:#253051;
+    --pfg:#FFA27A;--pxb:rgba(20,26,48,0.55);--pxl:rgba(255,255,255,0.55);--pxi:rgba(255,255,255,0.9);
     --p-baby:#D99A35;--p-dad:#5C88EE;--p-mom:#DB6A9C;--p-all:#2C9560;
     --cb-all:var(--p-all);--ci-baby:#131A2C;--ci-dad:#131A2C;--ci-mom:#131A2C;--ci-all:#131A2C;
 }
@@ -721,6 +723,38 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 .pdays li.today .pdn{color:var(--ink)}
 .pdays .pdv{font-family:"Nunito",var(--font);font-weight:700;white-space:nowrap}
 .pdays .pdv.na{color:var(--muted);font-family:var(--font);font-weight:400}
+/* 주간 패턴 1.23.0: 이유식 누른 글 두 줄(메뉴별 g), 날마다 g과 주간 합계, 전체화면 */
+.phead .readout{height:58px}
+.readout .pt1{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.readout .pt2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;font-size:13px;line-height:1.3;color:var(--muted)}
+.chart .pfd.sel{stroke:#FFFFFF;stroke-width:2.5}
+.pfg{color:var(--pfg)}
+.ptotal{margin:8px 2px 0;font-size:14px}
+.ptotal b{font-family:"Nunito",var(--font);font-weight:800}
+.pfbtn{position:absolute;top:0;right:0;z-index:1;width:44px;height:44px;display:grid;place-items:center;-webkit-tap-highlight-color:transparent}
+.pfbtn i,.pxbtn i{display:grid;place-items:center;background:var(--pxb);border:1.5px solid var(--pxl)}
+.pfbtn i{width:36px;height:36px;border-radius:8px}
+.pfbtn svg{width:20px;height:20px;fill:none;stroke:var(--pxi);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.pxbtn{position:absolute;top:0;right:12px;z-index:1;width:44px;height:44px;display:grid;place-items:center;-webkit-tap-highlight-color:transparent}
+.pxbtn i{width:28px;height:28px;border-radius:6px}
+.pxbtn svg{width:18px;height:18px;fill:none;stroke:var(--pxi);stroke-width:2.2;stroke-linecap:round}
+.pcols{display:grid;margin:4px 0 0;font-family:"Nunito",var(--font);font-weight:700;font-size:11px;line-height:12px;text-align:center}
+.pcols span{white-space:nowrap;overflow:hidden;letter-spacing:-.2px}
+.pcols .pcl{text-align:right;padding-right:4px;color:var(--muted);font-weight:700}
+/* 전체화면: 그래프 시트를 화면 전체로. 제목, 탭, 안내, 날마다 줄 목록은 숨김 */
+.sheet.pfull{top:0;height:100vh;height:100dvh;max-height:none;max-width:none;border-radius:0;transform:none;transition:none;padding-top:env(safe-area-inset-top);padding-bottom:0}
+.sheet.pfull>.sheet-head,.sheet.pfull .cmode,.sheet.pfull .cnote,.sheet.pfull .cwarn,.sheet.pfull .cfoot,.sheet.pfull .cset[data-card="pat"]>h3{display:none}
+.sheet.pfull .sheet-body{padding-bottom:calc(4px + env(safe-area-inset-bottom))}
+.sheet.pfull .cbar{min-height:44px}
+.sheet.pfull .cset[data-card="pat"]{padding:0;border:0}
+.sheet.pfull .phead{top:44px}
+.sheet.pfull .phead .readout{height:44px;margin:0;padding-right:44px}
+.sheet.pfull .phead .readout .rv{font-size:14px;line-height:18px}
+.sheet.pfull .phead .readout .rv.soft{font-size:13px;white-space:normal}
+.sheet.pfull .phead .readout .pt2{-webkit-line-clamp:1;font-size:12px;line-height:16px}
+.sheet.pfull .ptotal{margin:2px 2px 0;font-size:12px;line-height:16px}
+.sheet.pfull .plegend{margin-top:4px}
+.sheet.pfull .plegend button{height:44px}
 .readout.grow,.readout.two{height:68px}
 .readout.grow .rv,.readout.two .rv{white-space:normal;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .gtable td small{display:block;margin-top:1px;font-size:12px;line-height:1.3;color:var(--muted);font-family:var(--font);font-weight:400}
@@ -820,7 +854,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.22.0';
+const VERSION = '1.23.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -1672,6 +1706,7 @@ window.addEventListener('popstate', () => {
   inPop = true;
   try {
     if (viewer) { closeViewer(true); return; }
+    if (sheet && chartUI && chartUI.full && chartUI.body.isConnected) { patFull(chartUI, false, true); return; }   // 주간 패턴 전체화면만 닫음(1.23.0)
     if (sheet) closeSheet(false, true);
   } finally { inPop = false; }
 });
@@ -1683,6 +1718,7 @@ document.addEventListener('keydown', (e) => {
     else if (e.key === 'ArrowRight') viewer.show(viewer.idx + 1);
     return;
   }
+  if (e.key === 'Escape' && sheet && chartUI && chartUI.full && chartUI.body.isConnected) { patFull(chartUI, false); return; }   // 전체화면만 닫음(1.23.0)
   if (e.key === 'Escape' && sheet) closeSheet();
 });
 
@@ -3841,10 +3877,12 @@ function srcNote() {
    이유식은 수유 박스 안쪽 작은 박스(안에 g), 소변과 대변은 가는 띠. 둘 다 그 시각을 가운데로 두고, 박스 글 자리나 앞에 놓인 것과 겹치면 바로 아래로.
    범례 버튼(수유, 이유식, 소변, 대변)으로 종류를 숨기고 이 폰에 기억(chartPrefs.patOff). 기저귀만(회색 띠)은 소변 버튼을 따름.
    누르면 위 글 칸에 날짜와 시각 한 줄. 2시간마다 눈금, 밤 시간(막수 알림 설정, 없으면 오후 9시~오전 7시)은 옅게.
-   요일 줄과 글 칸은 스크롤해도 위에 붙어 있음. 아래에 날마다 수유 횟수와 양 */
+   요일 줄과 글 칸은 스크롤해도 위에 붙어 있음. 아래에 날마다 수유 횟수와 양
+   1.23.0: 이유식을 누르면 1줄에 합계 g, 2줄에 메뉴별 g. 날마다 줄에 이유식 g, 그 아래 그 주 수유 ml과 이유식 g 합계(범례로 숨긴 것도 셈).
+   그래프 안 우측 상단 버튼으로 전체화면(patFull): 한 시간 높이를 화면에 맞추고 날마다 값은 요일 칸 아래 칸으로 */
 const PAT_KINDS = { '수유':'feed', '소변대변':'diaper', '이유식':'food' };
-// HH 한 시간, T 위 여백, TWO 두 줄 글이 드는 높이, ONE 한 줄, FH 이유식 박스 높이, FI 이유식 좌우 안쪽, SH 띠 높이, SI 띠 좌우 안쪽, SS 소변과 대변 띠 간격
-const PAT = { HH:26, T:8, HEAD:34, GAP_MAX:18 * 60, TWO:26, ONE:16, FH:16, FI:6, SH:6, SI:3, SS:7 };
+// HH 한 시간(보통 화면), HEAD_FULL 전체화면 요일 줄 높이, HH_MIN 전체화면 한 시간 최소(이보다 낮아야 하면 그래프를 스크롤), T 위 여백, TWO 두 줄 글이 드는 높이, ONE 한 줄, FH 이유식 박스 높이, FI 이유식 좌우 안쪽, SH 띠 높이, SI 띠 좌우 안쪽, SS 소변과 대변 띠 간격
+const PAT = { HH:26, T:8, HEAD:34, HEAD_FULL:20, HH_MIN:14, GAP_MAX:18 * 60, TWO:26, ONE:16, FH:16, FI:6, SH:6, SI:3, SS:7 };
 const patAmt = (r) => { const v = Number(r.amount); return hasAmount(r) && v > 0 ? v : 0; };
 const patGapText = (m) => `${Math.floor(m / 60)}:${pad(m % 60)}`;
 // 수유량 4단계: 그 주 최소~최대를 똑같이 넷으로. 모두 같으면 셋째 단계 하나
@@ -3881,8 +3919,8 @@ function patQuiet() {
    수유 items: { r, kind:'feed', day(기록 날짜, 다음 주 일요일 수유면 7), min, prev, gap(분, 18시간 넘거나 앞 수유가 없으면 null), lv, txt(1줄), sub(2줄),
      ts, te(그 주 일요일 0시부터 분), pieces:[{ day, x, y, w, h, start(박스 시작 쪽 조각), lines(글 줄 수 0~2) }] }
    이유식: { x, y, w, h, txt, fit(글이 박스에 듦) }, 숨겼으면 y가 없음. 기저귀: { strips:[{ c:'pee'|'poo'|'plain', x, y, w, h }] } */
-function patLayout(list, sun, W, off) {
-  const P = PAT, hide = new Set(off || []), N = 7 * 1440;
+function patLayout(list, sun, W, off, hh) {
+  const P = PAT, hide = new Set(off || []), N = 7 * 1440, HH = hh || P.HH;   // HH 한 시간 높이(전체화면은 화면에 맞춰, 1.23.0)
   const at = (r) => daysBetween(sun, r.date) * 1440 + minOf(r.time);
   const feeds = list.filter((r) => r.type === '수유').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || String(a.id).localeCompare(String(b.id)));
   const items = [];
@@ -3890,7 +3928,7 @@ function patLayout(list, sun, W, off) {
   feeds.forEach((r, i) => {
     const te = at(r), pv = i ? feeds[i - 1] : null, gap = pv ? te - at(pv) : null;
     const ok = gap != null && gap <= P.GAP_MAX;
-    const ts = ok ? te - gap : te - ((P.ONE + 2) / P.HH) * 60;
+    const ts = ok ? te - gap : te - ((P.ONE + 2) / HH) * 60;
     if (te < 0 || ts >= N) return;
     items.push({ r, kind:'feed', day:daysBetween(sun, r.date), min:minOf(r.time), prev:pv, gap:ok ? gap : null, ts, te });
   });
@@ -3910,9 +3948,9 @@ function patLayout(list, sun, W, off) {
   // 박스 안 글이 다 들어갈 박스 너비(좌우 1px씩 여유)
   const need = Math.max(0, ...items.map((m) => (m.kind === 'feed' ? Math.max(patTW(m.txt, 12), patTW(m.sub, 10)) + 2 : m.kind === 'food' && m.txt ? patTW(m.txt, 10) + 2 + 2 * P.FI : 0)));
   const g = patGeom(W, need), colX = (d) => g.L + d * g.cw;
-  const yOf = (min) => P.T + (min / 60) * P.HH;
+  const yOf = (min) => P.T + (min / 60) * HH;
   const obs = [[], [], [], [], [], [], []];   // 칸마다 피해야 할 자리(글 자리, 먼저 놓인 이유식과 띠)
-  let maxY = P.T + 24 * P.HH;
+  let maxY = P.T + 24 * HH;
   items.forEach((m) => {
     if (m.kind !== 'feed') return;
     m.pieces = [];
@@ -3926,7 +3964,8 @@ function patLayout(list, sun, W, off) {
     const fit = (pc) => pc.h + 0.001 >= P.ONE && patTW(m.txt, 12) + 2 <= pc.w;
     const tp = m.pieces.find((pc) => pc.start && fit(pc)) || m.pieces.filter(fit).sort((a, b) => b.h - a.h)[0];
     if (!tp) return;
-    tp.lines = tp.h + 0.001 >= P.TWO && m.sub && patTW(m.sub, 10) + 2 <= tp.w ? 2 : 1;
+    // 한 시간이 26px보다 낮으면(전체화면) 지난 시간 줄 없이 양만(1.23.0)
+    tp.lines = HH >= P.HH && tp.h + 0.001 >= P.TWO && m.sub && patTW(m.sub, 10) + 2 <= tp.w ? 2 : 1;
     obs[tp.day].push({ y1:tp.y, y2:tp.y + (tp.lines === 2 ? P.TWO : P.ONE) });
   });
   // 겹치면 겹친 것 바로 아래로
@@ -3937,7 +3976,7 @@ function patLayout(list, sun, W, off) {
     }
     return y;
   };
-  const clampY = (y, hh) => Math.min(Math.max(y, P.T), P.T + 24 * P.HH - hh);
+  const clampY = (y, hh) => Math.min(Math.max(y, P.T), P.T + 24 * HH - hh);
   const byTime = (a, b) => a.day - b.day || a.min - b.min || (a.r.poo && !a.r.pee ? 1 : 0) - (b.r.poo && !b.r.pee ? 1 : 0) || String(a.r.id).localeCompare(String(b.r.id));
   // 이유식: 그 시각을 가운데로, 박스 글 자리를 피해 아래로
   items.filter((m) => m.kind === 'food').sort(byTime).forEach((m) => {
@@ -3962,28 +4001,31 @@ function patLayout(list, sun, W, off) {
     obs[m.day].push({ y1:y, y2:y + hh });
     maxY = Math.max(maxY, y + hh);
   });
-  return { items, levels, g, hide, H:Math.ceil(maxY) + 4 };
+  return { items, levels, g, hide, hh:HH, H:Math.ceil(maxY) + 4 };
 }
-function patHead(W, sun, g) {
-  const t = todayStr();
+// full: 전체화면은 요일과 날짜를 한 줄(높이 20px, 1.23.0)
+function patHead(W, sun, g, full) {
+  const t = todayStr(), HD = full ? PAT.HEAD_FULL : PAT.HEAD;
   let s = '';
   for (let i = 0; i < 7; i++) {
     const d = addDays(sun, i), x = g.L + i * g.cw, wd = parseD(d).getDay(), cx = f2(x + g.cw / 2);
-    if (d === t) s += `<rect class="ptoday" x="${f2(x + 1)}" y="1" width="${f2(g.cw - 2)}" height="${PAT.HEAD - 2}" rx="6"/>`;
-    s += `<text class="pdw${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" x="${cx}" y="14" text-anchor="middle">${WEEK[wd]}</text><text class="ax" x="${cx}" y="28" text-anchor="middle">${parseD(d).getDate()}</text>`;
+    if (d === t) s += `<rect class="ptoday" x="${f2(x + 1)}" y="1" width="${f2(g.cw - 2)}" height="${HD - 2}" rx="6"/>`;
+    const cls = `pdw${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}`;
+    s += full ? `<text class="${cls}" x="${cx}" y="14.5" text-anchor="middle">${WEEK[wd]}<tspan class="ax" dx="3">${parseD(d).getDate()}</tspan></text>`
+      : `<text class="${cls}" x="${cx}" y="14" text-anchor="middle">${WEEK[wd]}</text><text class="ax" x="${cx}" y="28" text-anchor="middle">${parseD(d).getDate()}</text>`;
   }
-  return svgWrap(W, PAT.HEAD, `${md(sun)}부터 한 주 요일`, s);
+  return svgWrap(W, HD, `${md(sun)}부터 한 주 요일`, s);
 }
 function patGrid(W, sun, lay) {
-  const { items, g, H } = lay, P = PAT, t = todayStr(), GH = 24 * P.HH, R = W - 2;
-  const yAt = (hm) => P.T + (minOf(hm) / 60) * P.HH;
+  const { items, g, H, hh } = lay, P = PAT, t = todayStr(), GH = 24 * hh, R = W - 2;
+  const yAt = (hm) => P.T + (minOf(hm) / 60) * hh;
   let s = '';
   const [qs, qe] = patQuiet(), a = yAt(qs), b = yAt(qe);
   const night = (y1, y2) => (y2 > y1 ? `<rect class="pnight" x="${g.L}" y="${f2(y1)}" width="${f2(R - g.L)}" height="${f2(y2 - y1)}"/>` : '');
   s += a < b ? night(a, b) : night(P.T, b) + night(a, P.T + GH);
   for (let i = 0; i < 7; i++) if (addDays(sun, i) > t) s += `<rect class="pfut" x="${f2(g.L + i * g.cw)}" y="${P.T}" width="${f2(g.cw)}" height="${GH}"/>`;
   for (let hr = 0; hr <= 24; hr += 2) {
-    const yy = Math.round(P.T + hr * P.HH) + 0.5;
+    const yy = Math.round(P.T + hr * hh) + 0.5;
     s += `<line class="grid" x1="${g.L}" x2="${R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${g.L - 4}" y="${yy + 4}" text-anchor="end">${hr}시</text>`;
   }
   for (let i = 1; i < 7; i++) { const xx = Math.round(g.L + i * g.cw) + 0.5; s += `<line class="pcol" x1="${xx}" x2="${xx}" y1="${P.T}" y2="${P.T + GH}"/>`; }
@@ -4012,73 +4054,141 @@ function patGrid(W, sun, lay) {
   s += box + txt + strip + food;
   return svgWrap(W, H, `주간 패턴: ${md(sun)}부터 한 주, 요일별 수유 박스와 이유식, 기저귀 기록`, s);
 }
-// 누른 박스나 띠의 글: 날짜와 시각 한 줄, 이유식과 기저귀는 뒤에 종류
+// 누른 박스나 띠의 글: 날짜와 시각 한 줄, 이유식과 기저귀는 뒤에 종류. 이유식은 합계 g까지(1.23.0)
 function patTap(m) {
   const { ap, hm } = ampm(m.r.time), wd = WEEK[parseD(m.r.date).getDay()];
   const label = `${mdShort(m.r.date)} ${wd} ${ap} ${hm}`;
   if (m.kind === 'feed') return label;
-  if (m.kind === 'food') return `${label} · 이유식`;
+  if (m.kind === 'food') return `${label} · 이유식${m.txt ? ` ${m.txt}` : ''}`;
   return `${label} · ${m.r.pee && m.r.poo ? '소변, 대변' : m.r.poo ? '대변' : m.r.pee ? '소변' : '기저귀만'}`;
 }
-function paintPattern(ui, list, W) {
-  const t = todayStr(), sun = ui.patWeek, off = chartPrefs.patOff || [], lay = patLayout(list, sun, W, off), { items } = lay;
-  ui.note.innerHTML = `${chartBusy ? '<p class="cnote cbusy"><span></span><b>업데이트 중</b></p>' : ''}${srcNote()}`;
-  ui.content.innerHTML = '';
-  const sec = card('주간 패턴', `${md(sun)} ~ ${md(addDays(sun, 6))}`);
-  sec.dataset.card = 'pat';
-  const ro = readout();
-  const idle = () => ro.set('', '박스나 띠를 누르면 날짜와 시각이 보여요', true);
-  idle();
-  const head = h('div', { class:'phead' });
-  head.append(ro.el, patHead(W, sun, lay.g));
-  sec.appendChild(head);
-  const ch = patGrid(W, sun, lay);
-  sec.appendChild(ch);
-  const svg = ch.querySelector('svg');
-  // 누르기: 띠와 이유식 박스는 위아래 24px 안이면(가까운 것), 아니면 그 자리의 수유 박스
-  const hit = (x, y) => {
-    let best = null, bd = Infinity;
-    items.forEach((m, i) => {
-      const rs = m.kind === 'food' ? (m.y == null ? [] : [m]) : m.kind === 'diaper' ? m.strips : [];
-      rs.forEach((s) => {
-        const dd = Math.abs(y - (s.y + s.h / 2));
-        if (x < s.x - 2 || x > s.x + s.w + 2 || dd > Math.max(s.h / 2, 12)) return;
-        if (dd < bd) { bd = dd; best = i; }
-      });
-    });
-    if (best != null || lay.hide.has('feed')) return best;
-    items.forEach((m, i) => { if (m.kind === 'feed') m.pieces.forEach((pc) => { if (x >= pc.x - 1 && x <= pc.x + pc.w + 1 && y >= pc.y - 1 && y <= pc.y + pc.h + 1) best = i; }); });
-    return best;
-  };
-  const shown = (m) => (m.kind === 'feed' ? !lay.hide.has('feed') && m.pieces.length > 0 : m.kind === 'food' ? m.y != null : m.strips.length > 0);
-  wire(svg, hit, (k) => {   // 다시 그릴 때는 기록 id로 같은 것을 찾음(1.21.0)
-    svg.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel'));
-    if (k == null) { idle(); return; }
-    svg.querySelectorAll(`rect[data-i="${k}"]`).forEach((e) => e.classList.add('sel'));
-    ro.set('', esc(patTap(items[k])));
-  }, { cur:null, toKey:(k) => (items[k] ? items[k].r.id : null), fromKey:(id) => { const i = items.findIndex((m) => m.r.id === id); return i < 0 || !shown(items[i]) ? null : i; } });
-  // 범례 버튼: 누르면 그 종류를 숨기고 다시 누르면 보임. 이 폰에 기억
-  const lg = h('div', { class:'plegend' }, [['feed', '수유'], ['food', '이유식'], ['pee', '소변'], ['poo', '대변']]
-    .map(([k, n]) => `<button type="button" data-k="${k}" aria-pressed="${!off.includes(k)}"><i class="pk ${k}"></i>${n}</button>`).join(''));
-  lg.addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-k]');
-    if (!b) return;
-    const k = b.dataset.k, cur = chartPrefs.patOff || [];
-    chartPrefs.patOff = cur.includes(k) ? cur.filter((x) => x !== k) : cur.concat(k);
-    saveChartPrefs();
-    chartRepaintKeep();
-  });
-  sec.appendChild(lg);
-  const li = [];
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(sun, i), wd = WEEK[parseD(d).getDay()];
-    const fs = items.filter((m) => m.day === i && m.kind === 'feed'), ml = fs.reduce((a, m) => a + (Number(m.r.amount) || 0), 0);
-    const v = d > t ? '<span class="pdv na">–</span>' : fs.length ? `<span class="pdv">${fs.length}회${ml ? `, ${nf(ml)}ml` : ''}</span>` : '<span class="pdv na">수유 기록 없음</span>';
-    li.push(`<li${d === t ? ' class="today"' : ''}><span class="pdn">${wd} ${mdShort(d)}${d === t ? ' (오늘)' : ''}</span>${v}</li>`);
+// 이유식 누른 글 둘째 줄: 메뉴별 g을 기록 순서대로(1.15.0 형식). 메뉴 없는 기록은 빈 글(합계만)
+const patMenu = (r) => foodParts(r.name).map((q) => (q.g != null ? `${q.n} ${q.g}g` : q.n)).join(', ');
+const PAT_ICON_FULL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4.5H6a1.5 1.5 0 0 0-1.5 1.5v12A1.5 1.5 0 0 0 6 19.5h12a1.5 1.5 0 0 0 1.5-1.5v-4.5"/><path d="M14 4.5h5.5V10M19.5 4.5L12 12"/></svg>';
+const PAT_ICON_X = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 4.5l9 9M13.5 4.5l-9 9"/></svg>';
+/* 주간 패턴 전체화면(1.23.0): 그래프 시트를 화면 전체로. 뒤로 가기는 전체화면만 닫음(기록 항목 하나).
+   전체화면인지는 저장하지 않고, 범례(chartPrefs.patOff), 누른 것, 보던 주(ui.patWeek)는 그대로 둠 */
+function patFull(ui, on, fromPop) {
+  const box = ui && ui.body.closest('.sheet');
+  if (!box || !!ui.full === on) return;
+  ui.full = on;
+  box.classList.toggle('pfull', on);
+  if (on) {
+    if (useHistory && !inPop) { try { history.pushState({ babylogFull:1 }, ''); ui.fullPushed = true; } catch (e) {} }
+  } else {
+    if (ui.fullPushed && !fromPop) { try { ignorePop++; history.back(); } catch (e) { ignorePop = Math.max(0, ignorePop - 1); } }
+    ui.fullPushed = false;
   }
-  sec.appendChild(h('ul', { class:'pdays' }, li.join('')));
-  ui.content.appendChild(sec);
-  ui.content.appendChild(h('p', { class:'cfoot' }, '박스 하나가 앞 수유부터 이 수유까지이고, 아래 끝이 수유한 시각이에요. 위 숫자는 ml, 괄호는 앞 수유에서 지난 시간이에요. 18시간 넘게 비면 그 수유만 짧게 그려요. 범례 버튼을 누르면 그 종류를 숨겨요. 맨 위 화살표로 지난주를 볼 수 있어요. 아래 줄은 그날 수유 횟수와 수유량이고, 오늘은 지금까지예요.'));
+  chartRepaintKeep();
+  const sc = box.querySelector('.sheet-body');
+  if (sc) sc.scrollTop = 0;
+  const b = box.querySelector(on ? '.pxbtn' : '.pfbtn');
+  if (b) try { b.focus({ preventScroll:true }); } catch (e) {}
+}
+function paintPattern(ui, list, W) {
+  const t = todayStr(), sun = ui.patWeek, off = chartPrefs.patOff || [], full = !!ui.full;
+  ui.note.innerHTML = `${chartBusy ? '<p class="cnote cbusy"><span></span><b>업데이트 중</b></p>' : ''}${srcNote()}`;
+  const draw = (hh) => {
+    const lay = patLayout(list, sun, W, off, hh), { items } = lay;
+    ui.content.innerHTML = '';
+    const sec = card('주간 패턴', `${md(sun)} ~ ${md(addDays(sun, 6))}`);
+    sec.dataset.card = 'pat';
+    const ro = readout();
+    const idle = () => ro.set('', '박스나 띠를 누르면 날짜와 시각이 보여요', true);
+    idle();
+    const head = h('div', { class:'phead' });
+    head.append(ro.el, patHead(W, sun, lay.g, full));
+    if (full) {   // 닫기: 누른 글 줄 오른쪽 끝(기간 줄 > 아래, 요일 위)
+      const x = h('button', { class:'pxbtn', type:'button', 'aria-label':'전체화면 닫기' }, `<i>${PAT_ICON_X}</i>`);
+      x.addEventListener('click', () => patFull(ui, false));
+      head.appendChild(x);
+    }
+    sec.appendChild(head);
+    const ch = patGrid(W, sun, lay);
+    if (!full) {   // 펼치기: 그래프 안 우측 상단(마지막 요일 칸 위쪽)
+      const fb = h('button', { class:'pfbtn', type:'button', 'aria-label':'전체화면 보기' }, `<i>${PAT_ICON_FULL}</i>`);
+      fb.addEventListener('click', () => patFull(ui, true));
+      ch.appendChild(fb);
+    }
+    sec.appendChild(ch);
+    const svg = ch.querySelector('svg');
+    // 누르기: 띠와 이유식 박스는 위아래 24px 안이면(가까운 것), 아니면 그 자리의 수유 박스
+    const hit = (x, y) => {
+      let best = null, bd = Infinity;
+      items.forEach((m, i) => {
+        const rs = m.kind === 'food' ? (m.y == null ? [] : [m]) : m.kind === 'diaper' ? m.strips : [];
+        rs.forEach((s) => {
+          const dd = Math.abs(y - (s.y + s.h / 2));
+          if (x < s.x - 2 || x > s.x + s.w + 2 || dd > Math.max(s.h / 2, 12)) return;
+          if (dd < bd) { bd = dd; best = i; }
+        });
+      });
+      if (best != null || lay.hide.has('feed')) return best;
+      items.forEach((m, i) => { if (m.kind === 'feed') m.pieces.forEach((pc) => { if (x >= pc.x - 1 && x <= pc.x + pc.w + 1 && y >= pc.y - 1 && y <= pc.y + pc.h + 1) best = i; }); });
+      return best;
+    };
+    const shown = (m) => (m.kind === 'feed' ? !lay.hide.has('feed') && m.pieces.length > 0 : m.kind === 'food' ? m.y != null : m.strips.length > 0);
+    wire(svg, hit, (k) => {   // 다시 그릴 때는 기록 id로 같은 것을 찾음(1.21.0)
+      svg.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel'));
+      if (k == null) { idle(); return; }
+      svg.querySelectorAll(`rect[data-i="${k}"]`).forEach((e) => e.classList.add('sel'));
+      const m = items[k], menu = m.kind === 'food' ? patMenu(m.r) : '';
+      ro.set('', menu ? `<span class="pt1">${esc(patTap(m))}</span><span class="pt2">${esc(menu)}</span>` : esc(patTap(m)));
+    }, { cur:null, toKey:(k) => (items[k] ? items[k].r.id : null), fromKey:(id) => { const i = items.findIndex((m) => m.r.id === id); return i < 0 || !shown(items[i]) ? null : i; } });
+    // 범례 버튼: 누르면 그 종류를 숨기고 다시 누르면 보임. 이 폰에 기억
+    const lg = h('div', { class:'plegend' }, [['feed', '수유'], ['food', '이유식'], ['pee', '소변'], ['poo', '대변']]
+      .map(([k, n]) => `<button type="button" data-k="${k}" aria-pressed="${!off.includes(k)}"><i class="pk ${k}"></i>${n}</button>`).join(''));
+    lg.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-k]');
+      if (!b) return;
+      const k = b.dataset.k, cur = chartPrefs.patOff || [];
+      chartPrefs.patOff = cur.includes(k) ? cur.filter((x) => x !== k) : cur.concat(k);
+      saveChartPrefs();
+      chartRepaintKeep();
+    });
+    // 날마다 수유 횟수와 양, 이유식 g(1.23.0). 범례로 숨긴 종류도 셈
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = addDays(sun, i), fs = items.filter((m) => m.day === i && m.kind === 'feed');
+      days.push({ d, n:fs.length, ml:fs.reduce((a, m) => a + (Number(m.r.amount) || 0), 0), g:items.filter((m) => m.day === i && m.kind === 'food').reduce((a, m) => a + patAmt(m.r), 0) });
+    }
+    const tMl = days.reduce((a, x) => a + x.ml, 0), tG = days.reduce((a, x) => a + x.g, 0);
+    const total = h('p', { class:'ptotal' }, `${sun === weekSun(t) ? '이번 주' : '이 주'} 수유 <b>${nf(tMl)}</b>ml${tG ? ` · <span class="pfg">이유식 <b>${nf(tG)}</b>g</span>` : ''}`);
+    if (full) {
+      // 전체화면: 요일 칸 아래 칸마다 횟수, ml, g(왼쪽 시각 자리에 단위)
+      const g = lay.g, rows = [['회', (x) => (x.d > t ? '–' : String(x.n))], ['ml', (x) => (x.d > t ? '' : x.n ? nf(x.ml) : '–')]];
+      if (tG) rows.push(['g', (x) => (x.g ? nf(x.g) : '')]);
+      const cells = rows.map(([u, f], j) => `<span class="pcl">${u}</span>${days.map((x) => `<span${j === 2 ? ' class="pfg"' : ''}>${f(x)}</span>`).join('')}`).join('');
+      sec.appendChild(h('div', { class:'pcols', style:`grid-template-columns:${f2(g.L)}px repeat(7, ${f2(g.cw)}px)` }, cells));
+      sec.append(total, lg);
+    } else {
+      sec.appendChild(lg);
+      const li = days.map(({ d, n, ml, g }) => {
+        const wd = WEEK[parseD(d).getDay()], fg = g ? `<span class="pfg">${nf(g)}g</span>` : '';
+        const v = d > t ? '<span class="pdv na">–</span>' : n ? `<span class="pdv">${n}회${ml ? `, ${nf(ml)}ml` : ''}${fg ? `, ${fg}` : ''}</span>` : `<span class="pdv na">수유 기록 없음${fg ? `, ${fg}` : ''}</span>`;
+        return `<li${d === t ? ' class="today"' : ''}><span class="pdn">${wd} ${mdShort(d)}${d === t ? ' (오늘)' : ''}</span>${v}</li>`;
+      });
+      sec.appendChild(h('ul', { class:'pdays' }, li.join('')));
+      sec.appendChild(total);
+    }
+    ui.content.appendChild(sec);
+    ui.content.appendChild(h('p', { class:'cfoot' }, '박스 하나가 앞 수유부터 이 수유까지이고, 아래 끝이 수유한 시각이에요. 위 숫자는 ml, 괄호는 앞 수유에서 지난 시간이에요. 18시간 넘게 비면 그 수유만 짧게 그려요. 범례 버튼을 누르면 그 종류를 숨겨요. 맨 위 화살표로 지난주를 볼 수 있어요. 아래 줄은 그날 수유 횟수와 수유량이고, 오늘은 지금까지예요.'));
+    return lay;
+  };
+  if (!full) { draw(PAT.HH); return; }
+  // 전체화면: 한 시간 높이를 화면에 맞춤. 먼저 그려서 그래프 말고 나머지 높이를 재고, 남는 높이로 다시 그림(최소 HH_MIN, 그보다 낮아야 하면 스크롤)
+  const sc = ui.body.closest('.sheet-body');
+  let hh = ui.fullHH || 24, lay = draw(hh);
+  if (sc) {
+    const cs = getComputedStyle(sc), avail = sc.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const gsvg = ui.content.querySelector('.cset[data-card="pat"] > .chart svg'), gh = gsvg ? Number(gsvg.getAttribute('height')) : 0;
+    const rest = ui.body.offsetHeight - gh, extra = lay.H - 4 - (PAT.T + 24 * hh);   // extra: 격자 아래로 밀려난 띠나 이유식
+    const fit = Math.max(PAT.HH_MIN, Math.floor(((avail - rest - PAT.T - 4 - Math.max(0, extra) - 1) / 24) * 100) / 100);
+    if (Math.abs(fit - hh) >= 0.01) { hh = fit; draw(hh); }
+    ui.fh = sc.clientHeight;
+  }
+  ui.fullHH = hh;
+  ui.body.dataset.hh = hh;   // 시험: 전체화면 한 시간 높이
 }
 
 function paintGrowth(ui, list, W) {
@@ -4235,13 +4345,23 @@ function openCharts(mode) {
   body.append(sw, bar, note, content);
   chartUI = ui;
   openSheet({ title:'그래프', iconName:'chart', color:'feed', body, tall:true, stack:fromInput, keepBelow:fromInput,
-    onClose:() => { if (chartUI === ui) chartUI = null; if (fromInput) reviveUnder(); } });
+    onClose:() => {
+      if (ui.fullPushed) { ui.fullPushed = false; try { ignorePop++; history.back(); } catch (e) { ignorePop = Math.max(0, ignorePop - 1); } }   // 전체화면 기록 항목도 치움(1.23.0)
+      if (chartUI === ui) chartUI = null; if (fromInput) reviveUnder();
+    } });
   loadCharts();
   paintCharts();
 }
 window.addEventListener('resize', () => {
   clearTimeout(chartResize);
-  chartResize = setTimeout(() => { if (chartUI && chartUI.body.isConnected && Math.floor(chartUI.content.clientWidth) !== chartUI.w) paintCharts(); }, 150);
+  chartResize = setTimeout(() => {
+    const ui = chartUI;
+    if (!ui || !ui.body.isConnected) return;
+    if (ui.full) {   // 전체화면은 회전, 크기 변경 때 한 시간 높이를 다시 계산하고 누른 것은 그대로(1.23.0)
+      const sc = ui.body.closest('.sheet-body');
+      if (Math.floor(ui.content.clientWidth) !== ui.w || (sc && sc.clientHeight !== ui.fh)) chartRepaintKeep();
+    } else if (Math.floor(ui.content.clientWidth) !== ui.w) paintCharts();
+  }, 150);
 });
 
 /* ---------- 일정 (1.5.0) ---------- */
