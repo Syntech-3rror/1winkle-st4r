@@ -49,7 +49,7 @@
   --cv-feed:#C2770F;--cv-pee:#2F7FC1;--cv-poo:#A8621A;--cv-food:#D2622F;--cv-grow:#0B8C7F;--cv-red:#E03E3E;--cv-blue:#2D6CDF;
   --pg1:#EEF7F1;--pg2:#DAEFE1;--pg3:#C0E3CC;--pg4:#A0D3B2;--pgt:#16351F;--py1:#FFF1D6;--py2:#FFE2A8;--py3:#FFD27A;--py4:#FFBE4D;--pyt:#3A2600;
   --pfy:#FFC4CF;--pfyt:#5A1024;--pfp:#EBC9D0;--pfpt:#3E1822;--pey:#2F8FE0;--pep:#5B8FCF;--poy:#E9822F;--pop:#D08A4C;--pstk:#FFFFFF;--plg:#EEF1F4;
-  --pfg:#B4501F;--pxb:rgba(255,255,255,0.6);--pxl:rgba(31,36,48,0.35);--pxi:rgba(31,36,48,0.85);
+  --pfg:#B4501F;--pnb:#FFFAEE;--pns:#B07A1C;--pnt:#3A2600;--pxb:rgba(255,255,255,0.6);--pxl:rgba(31,36,48,0.35);--pxi:rgba(31,36,48,0.85);
   --font:"Nunito","Cafe24Ssurround",system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
   --p-baby:#E39A2D;--p-dad:#3B6FD4;--p-mom:#D85C8A;--p-all:#2B8C4E;
   --cb-baby:var(--p-baby);--cb-dad:var(--p-dad);--cb-mom:var(--p-mom);--cb-all:#27854A;--ci-baby:#1D1D1F;--ci-dad:#fff;--ci-mom:#1D1D1F;--ci-all:#fff;
@@ -66,7 +66,7 @@
     --cv-feed:#C4861A;--cv-pee:#4A95DB;--cv-poo:#C77B33;--cv-food:#D9733D;--cv-grow:#16A091;--cv-red:#E5554F;--cv-blue:#4F8FE8;
     --pg1:#1F3A2A;--pg2:#2A5038;--pg3:#37684A;--pg4:#427A57;--pgt:#EAF6EE;--py1:#4A3A12;--py2:#5E4A18;--py3:#735B1F;--py4:#836723;--pyt:#FFF4D6;
     --pfy:#B0485F;--pfyt:#FFFFFF;--pfp:#6E4450;--pfpt:#F6DDE3;--pey:#5AAAF2;--pep:#6E95C9;--poy:#F0913F;--pop:#C98A55;--pstk:#1B2440;--plg:#253051;
-    --pfg:#FFA27A;--pxb:rgba(20,26,48,0.55);--pxl:rgba(255,255,255,0.55);--pxi:rgba(255,255,255,0.9);
+    --pfg:#FFA27A;--pnb:#302B22;--pns:#E0B45E;--pnt:#FFF4D6;--pxb:rgba(20,26,48,0.55);--pxl:rgba(255,255,255,0.55);--pxi:rgba(255,255,255,0.9);
     --p-baby:#D99A35;--p-dad:#5C88EE;--p-mom:#DB6A9C;--p-all:#2C9560;
     --cb-all:var(--p-all);--ci-baby:#131A2C;--ci-dad:#131A2C;--ci-mom:#131A2C;--ci-all:#131A2C;
 }
@@ -741,6 +741,10 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 .pcols{display:grid;margin:4px 0 0;font-family:"Nunito",var(--font);font-weight:700;font-size:11px;line-height:12px;text-align:center}
 .pcols span{white-space:nowrap;overflow:hidden;letter-spacing:-.2px}
 .pcols .pcl{text-align:right;padding-right:4px;color:var(--muted);font-weight:700}
+/* 주간 패턴 1.23.1: 진행 중 박스(마지막 수유부터 지금까지). 옅은 노랑 바탕에 점선, 위쪽에 지난 시간 */
+.chart .pnow{fill:var(--pnb);stroke:var(--pns);stroke-width:1.5;stroke-dasharray:4 3}
+.chart .pnow.sel{stroke:var(--ink);stroke-width:2}
+.chart .pnt{font-family:"Nunito",var(--font);font-size:10px;font-weight:700;fill:var(--pnt);pointer-events:none}
 /* 전체화면: 그래프 시트를 화면 전체로. 제목, 탭, 안내, 날마다 줄 목록은 숨김 */
 .sheet.pfull{top:0;height:100vh;height:100dvh;max-height:none;max-width:none;border-radius:0;transform:none;transition:none;padding-top:env(safe-area-inset-top);padding-bottom:0}
 .sheet.pfull>.sheet-head,.sheet.pfull .cmode,.sheet.pfull .cnote,.sheet.pfull .cwarn,.sheet.pfull .cfoot,.sheet.pfull .cset[data-card="pat"]>h3{display:none}
@@ -854,7 +858,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.23.0';
+const VERSION = '1.23.1';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -3879,7 +3883,8 @@ function srcNote() {
    누르면 위 글 칸에 날짜와 시각 한 줄. 2시간마다 눈금, 밤 시간(막수 알림 설정, 없으면 오후 9시~오전 7시)은 옅게.
    요일 줄과 글 칸은 스크롤해도 위에 붙어 있음. 아래에 날마다 수유 횟수와 양
    1.23.0: 이유식을 누르면 1줄에 합계 g, 2줄에 메뉴별 g. 날마다 줄에 이유식 g, 그 아래 그 주 수유 ml과 이유식 g 합계(범례로 숨긴 것도 셈).
-   그래프 안 우측 상단 버튼으로 전체화면(patFull): 한 시간 높이를 화면에 맞추고 날마다 값은 요일 칸 아래 칸으로 */
+   그래프 안 우측 상단 버튼으로 전체화면(patFull): 한 시간 높이를 화면에 맞추고 날마다 값은 요일 칸 아래 칸으로
+   1.23.1: 자정에서 나뉜 박스는 수유한 날 끝 조각에도 양 한 줄, 마지막 수유부터 지금까지 점선 진행 중 박스(1분마다 다시 그림) */
 const PAT_KINDS = { '수유':'feed', '소변대변':'diaper', '이유식':'food' };
 // HH 한 시간(보통 화면), HEAD_FULL 전체화면 요일 줄 높이, HH_MIN 전체화면 한 시간 최소(이보다 낮아야 하면 그래프를 스크롤), T 위 여백, TWO 두 줄 글이 드는 높이, ONE 한 줄, FH 이유식 박스 높이, FI 이유식 좌우 안쪽, SH 띠 높이, SI 띠 좌우 안쪽, SS 소변과 대변 띠 간격
 const PAT = { HH:26, T:8, HEAD:34, HEAD_FULL:20, HH_MIN:14, GAP_MAX:18 * 60, TWO:26, ONE:16, FH:16, FI:6, SH:6, SI:3, SS:7 };
@@ -3918,7 +3923,8 @@ function patQuiet() {
 /* 그 주 그림의 자리와 값을 계산(그리기와 시험이 같이 씀). off는 숨긴 종류.
    수유 items: { r, kind:'feed', day(기록 날짜, 다음 주 일요일 수유면 7), min, prev, gap(분, 18시간 넘거나 앞 수유가 없으면 null), lv, txt(1줄), sub(2줄),
      ts, te(그 주 일요일 0시부터 분), pieces:[{ day, x, y, w, h, start(박스 시작 쪽 조각), lines(글 줄 수 0~2) }] }
-   이유식: { x, y, w, h, txt, fit(글이 박스에 듦) }, 숨겼으면 y가 없음. 기저귀: { strips:[{ c:'pee'|'poo'|'plain', x, y, w, h }] } */
+   이유식: { x, y, w, h, txt, fit(글이 박스에 듦) }, 숨겼으면 y가 없음. 기저귀: { strips:[{ c:'pee'|'poo'|'plain', x, y, w, h }] }
+   pnow(1.23.1): 진행 중 박스 { r(마지막 수유), gap, ts, te, txt, pieces } 또는 null(지금 시각은 new Date()) */
 function patLayout(list, sun, W, off, hh) {
   const P = PAT, hide = new Set(off || []), N = 7 * 1440, HH = hh || P.HH;   // HH 한 시간 높이(전체화면은 화면에 맞춰, 1.23.0)
   const at = (r) => daysBetween(sun, r.date) * 1440 + minOf(r.time);
@@ -3967,7 +3973,30 @@ function patLayout(list, sun, W, off, hh) {
     // 한 시간이 26px보다 낮으면(전체화면) 지난 시간 줄 없이 양만(1.23.0)
     tp.lines = HH >= P.HH && tp.h + 0.001 >= P.TWO && m.sub && patTW(m.sub, 10) + 2 <= tp.w ? 2 : 1;
     obs[tp.day].push({ y1:tp.y, y2:tp.y + (tp.lines === 2 ? P.TWO : P.ONE) });
+    // 자정에서 나뉜 박스는 수유 시각이 든 끝 조각(수유한 날 칸)에도 양 한 줄(1.23.1). 글이 시작 조각에 갔을 때만(다른 조각에 갔으면 두 번 안 씀)
+    const ep = m.pieces.find((pc) => !pc.start && pc.day * 1440 + 1440 >= m.te && pc.day * 1440 < m.te);
+    if (tp.start && ep && ep !== tp && fit(ep)) { ep.lines = 1; obs[ep.day].push({ y1:ep.y, y2:ep.y + P.ONE }); }
   });
+  // 진행 중 박스(1.23.1): 전체 기록에서 지금 시각 이전 가장 늦은 수유부터 지금까지. 18시간 넘으면 없음, 이 주에 걸칠 때만, 자정에서 나눔.
+  // 위쪽 한 줄은 지난 시간(16px보다 낮으면 글 없음, 시작 조각이 이 주 밖이거나 안 들면 가장 높은 다른 조각). 4단계, 날마다 값, 합계에는 안 넣음
+  let pnow = null;
+  const nowD = new Date(), nowM = daysBetween(sun, dstr(nowD)) * 1440 + nowD.getHours() * 60 + nowD.getMinutes();
+  const lastF = feeds.filter((r) => at(r) <= nowM).pop();
+  if (lastF && !hide.has('feed')) {
+    const ts = at(lastF), te = nowM, gap = te - ts;
+    if (gap > 0 && gap <= P.GAP_MAX && te > 0 && ts < N) {
+      pnow = { r:lastF, gap, ts, te, txt:`(${patGapText(gap)})`, pieces:[] };
+      for (let d = Math.max(0, Math.floor(ts / 1440)); d <= Math.min(6, Math.floor((te - 1) / 1440)); d++) {
+        const a = Math.max(ts, d * 1440), b = Math.min(te, (d + 1) * 1440);
+        const y1 = yOf(a - d * 1440) + (a === ts ? 1 : 0), y2 = yOf(b - d * 1440) - (b === te ? 1 : 0);
+        if (y2 > y1) pnow.pieces.push({ day:d, x:colX(d) + 1, y:y1, w:g.bw, h:y2 - y1, start:a === ts, lines:0 });
+      }
+      const fit = (pc) => pc.h + 0.001 >= P.ONE && patTW(pnow.txt, 10) + 2 <= pc.w;
+      const tp = pnow.pieces.find((pc) => pc.start && fit(pc)) || pnow.pieces.filter(fit).sort((a, b) => b.h - a.h)[0];
+      if (tp) { tp.lines = 1; obs[tp.day].push({ y1:tp.y, y2:tp.y + P.ONE }); }
+      if (!pnow.pieces.length) pnow = null;
+    }
+  }
   // 겹치면 겹친 것 바로 아래로
   const settle = (d, y, hh) => {
     for (let moved = true; moved;) {
@@ -4001,7 +4030,7 @@ function patLayout(list, sun, W, off, hh) {
     obs[m.day].push({ y1:y, y2:y + hh });
     maxY = Math.max(maxY, y + hh);
   });
-  return { items, levels, g, hide, hh:HH, H:Math.ceil(maxY) + 4 };
+  return { items, levels, g, hide, hh:HH, H:Math.ceil(maxY) + 4, pnow };
 }
 // full: 전체화면은 요일과 날짜를 한 줄(높이 20px, 1.23.0)
 function patHead(W, sun, g, full) {
@@ -4051,6 +4080,11 @@ function patGrid(W, sun, lay) {
       m.strips.forEach((st) => { strip += `<rect class="pst ${st.c} ${tone(m.day)}" ${da} data-day="${m.day}" x="${f2(st.x)}" y="${f2(st.y)}" width="${f2(st.w)}" height="${st.h}" rx="2"/>`; });
     }
   });
+  // 진행 중 박스(1.23.1): 옅은 바탕에 점선, 위쪽에 지난 시간 한 줄. 수유를 숨기면 같이 숨김
+  if (lay.pnow) lay.pnow.pieces.forEach((pc) => {
+    box += `<rect class="pnow" data-day="${pc.day}" x="${f2(pc.x)}" y="${f2(pc.y)}" width="${f2(pc.w)}" height="${f2(pc.h)}" rx="5"/>`;
+    if (pc.lines) txt += `<text class="pnt" x="${f2(pc.x + pc.w / 2)}" y="${f2(pc.y + 12)}" text-anchor="middle">${lay.pnow.txt}</text>`;
+  });
   s += box + txt + strip + food;
   return svgWrap(W, H, `주간 패턴: ${md(sun)}부터 한 주, 요일별 수유 박스와 이유식, 기저귀 기록`, s);
 }
@@ -4061,6 +4095,12 @@ function patTap(m) {
   if (m.kind === 'feed') return label;
   if (m.kind === 'food') return `${label} · 이유식${m.txt ? ` ${m.txt}` : ''}`;
   return `${label} · ${m.r.pee && m.r.poo ? '소변, 대변' : m.r.poo ? '대변' : m.r.pee ? '소변' : '기저귀만'}`;
+}
+// 진행 중 박스를 누른 글(1.23.1): '12/5 토 오전 4:30 수유 뒤 2:45 지남'. PAT_NOW는 다시 그릴 때 누른 것을 되살리는 열쇠
+const PAT_NOW = '__pnow';
+function patNowTap(pn) {
+  const { ap, hm } = ampm(pn.r.time), wd = WEEK[parseD(pn.r.date).getDay()];
+  return `${mdShort(pn.r.date)} ${wd} ${ap} ${hm} 수유 뒤 ${patGapText(pn.gap)} 지남`;
 }
 // 이유식 누른 글 둘째 줄: 메뉴별 g을 기록 순서대로(1.15.0 형식). 메뉴 없는 기록은 빈 글(합계만)
 const patMenu = (r) => foodParts(r.name).map((q) => (q.g != null ? `${q.n} ${q.g}g` : q.n)).join(', ');
@@ -4090,6 +4130,7 @@ function paintPattern(ui, list, W) {
   ui.note.innerHTML = `${chartBusy ? '<p class="cnote cbusy"><span></span><b>업데이트 중</b></p>' : ''}${srcNote()}`;
   const draw = (hh) => {
     const lay = patLayout(list, sun, W, off, hh), { items } = lay;
+    ui.patLive = !!lay.pnow; ui.patMin = Math.floor(Date.now() / 60000);   // 진행 중 박스가 있으면 분이 바뀔 때 다시 그림(1.23.1)
     ui.content.innerHTML = '';
     const sec = card('주간 패턴', `${md(sun)} ~ ${md(addDays(sun, 6))}`);
     sec.dataset.card = 'pat';
@@ -4125,16 +4166,18 @@ function paintPattern(ui, list, W) {
       });
       if (best != null || lay.hide.has('feed')) return best;
       items.forEach((m, i) => { if (m.kind === 'feed') m.pieces.forEach((pc) => { if (x >= pc.x - 1 && x <= pc.x + pc.w + 1 && y >= pc.y - 1 && y <= pc.y + pc.h + 1) best = i; }); });
+      if (best == null && lay.pnow && lay.pnow.pieces.some((pc) => x >= pc.x - 1 && x <= pc.x + pc.w + 1 && y >= pc.y - 1 && y <= pc.y + pc.h + 1)) best = 'now';   // 진행 중 박스(1.23.1)
       return best;
     };
     const shown = (m) => (m.kind === 'feed' ? !lay.hide.has('feed') && m.pieces.length > 0 : m.kind === 'food' ? m.y != null : m.strips.length > 0);
     wire(svg, hit, (k) => {   // 다시 그릴 때는 기록 id로 같은 것을 찾음(1.21.0)
       svg.querySelectorAll('.sel').forEach((e) => e.classList.remove('sel'));
       if (k == null) { idle(); return; }
+      if (k === 'now') { svg.querySelectorAll('rect.pnow').forEach((e) => e.classList.add('sel')); ro.set('', esc(patNowTap(lay.pnow))); return; }   // 진행 중 박스(1.23.1)
       svg.querySelectorAll(`rect[data-i="${k}"]`).forEach((e) => e.classList.add('sel'));
       const m = items[k], menu = m.kind === 'food' ? patMenu(m.r) : '';
       ro.set('', menu ? `<span class="pt1">${esc(patTap(m))}</span><span class="pt2">${esc(menu)}</span>` : esc(patTap(m)));
-    }, { cur:null, toKey:(k) => (items[k] ? items[k].r.id : null), fromKey:(id) => { const i = items.findIndex((m) => m.r.id === id); return i < 0 || !shown(items[i]) ? null : i; } });
+    }, { cur:null, toKey:(k) => (k === 'now' ? PAT_NOW : items[k] ? items[k].r.id : null), fromKey:(id) => { if (id === PAT_NOW) return lay.pnow ? 'now' : null; const i = items.findIndex((m) => m.r.id === id); return i < 0 || !shown(items[i]) ? null : i; } });
     // 범례 버튼: 누르면 그 종류를 숨기고 다시 누르면 보임. 이 폰에 기억
     const lg = h('div', { class:'plegend' }, [['feed', '수유'], ['food', '이유식'], ['pee', '소변'], ['poo', '대변']]
       .map(([k, n]) => `<button type="button" data-k="${k}" aria-pressed="${!off.includes(k)}"><i class="pk ${k}"></i>${n}</button>`).join(''));
@@ -4347,8 +4390,14 @@ function openCharts(mode) {
   openSheet({ title:'그래프', iconName:'chart', color:'feed', body, tall:true, stack:fromInput, keepBelow:fromInput,
     onClose:() => {
       if (ui.fullPushed) { ui.fullPushed = false; try { ignorePop++; history.back(); } catch (e) { ignorePop = Math.max(0, ignorePop - 1); } }   // 전체화면 기록 항목도 치움(1.23.0)
+      clearInterval(ui.patTick);   // 진행 중 박스 타이머(1.23.1)
       if (chartUI === ui) chartUI = null; if (fromInput) reviveUnder();
     } });
+  // 주간 패턴의 진행 중 박스가 자라게: 1분마다 보고, 패턴에 진행 중 박스가 있고 분이 바뀌었으면 누른 것, 스크롤, 주를 그대로 두고 다시 그림(1.23.1)
+  ui.patTick = setInterval(() => {
+    if (chartUI !== ui || !ui.body.isConnected) { clearInterval(ui.patTick); return; }
+    if (ui.mode === 'pat' && ui.patLive && Math.floor(Date.now() / 60000) !== ui.patMin) chartRepaintKeep();
+  }, 60000);
   loadCharts();
   paintCharts();
 }
