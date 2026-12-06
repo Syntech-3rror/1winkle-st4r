@@ -858,7 +858,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.23.1';
+const VERSION = '1.23.2';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -3061,7 +3061,7 @@ function chartRecords() {
 // 날짜별로 모으기
 function chartAgg(list) {
   const agg = {};
-  const get = (d) => agg[d] || (agg[d] = { feedMl:0, feedN:0, pee:0, poo:0, diaper:0, foodG:0, foodN:0, foods:[], gap:0, gapFrom:null, maxT:null, maxTAt:null });
+  const get = (d) => agg[d] || (agg[d] = { feedMl:0, feedN:0, pee:0, poo:0, diaper:0, foodG:0, foodN:0, foods:[], gap:0, gapFrom:null, gapSum:0, gapN:0, maxT:null, maxTAt:null });
   const feeds = [];
   list.forEach((r) => {
     const a = get(r.date);
@@ -3076,6 +3076,7 @@ function chartAgg(list) {
     if (g <= 0 || g > 18 * 3600000) continue;   // 18시간 넘게 비면 기록이 빠진 것으로 봄
     const a = get(feeds[i].date);
     if (g > a.gap) { a.gap = g; a.gapFrom = feeds[i - 1]; }
+    a.gapSum += g; a.gapN++;   // 평균 수유 간격(1.23.2): 가장 긴 간격과 같은 간격들의 합과 개수
   }
   Object.values(agg).forEach((a) => a.foods.sort(byTimeAsc));
   return { agg };
@@ -3410,6 +3411,12 @@ const FEED_METRICS = [
   { key:'feedN', title:'수유 횟수', pick:(a) => a.feedN, has:(a) => a.feedN > 0, unit:'회', dec:1, int:true, same:0.3, detail:(a) => `하루 ${nf(a.feedMl)}ml`,
     tcols:[{ th:'회', v:(a) => a.feedN }, { th:'하루 ml', v:(a) => nf(a.feedMl) }],
     ptcols:[{ th:'하루 회', v:(v) => nf(v[0], 1) }, { th:'하루 ml', v:(v, as) => nf(meanOf(as, (a) => a.feedMl)) }] },
+  // 하루 값은 그날 끝난 간격들(가장 긴 간격과 같은 간격)의 평균, 주별과 월별은 그 기간 간격 합 ÷ 간격 개수(1.23.2)
+  { key:'feedAvg', title:'평균 수유 간격', pick:(a) => a.gapSum / a.gapN / 3600000, has:(a) => a.gapN > 0, hours:true, steps:[1, 2, 3, 4, 6], same:10 / 60, fmtY:(t) => `${t}시간`,
+    detail:(a) => `간격 ${a.gapN}개`,
+    tcols:[{ th:'평균 간격', tm:true, v:(a) => hmHtml(a.gapSum / a.gapN) }, { th:'간격 수', v:(a) => a.gapN }],
+    pagg:(as) => as.reduce((t, a) => t + a.gapSum, 0) / as.reduce((t, a) => t + a.gapN, 0) / 3600000, pword:'평균 간격',
+    ptcols:[{ th:'평균 간격', tm:true, v:(v) => hmHtml(v[0] * 3600000) }, { th:'하루 간격 수', v:(v, as) => nf(meanOf(as, (a) => a.gapN), 1) }] },
   { key:'feedGap', title:'가장 긴 수유 간격', pick:(a) => a.gap / 3600000, has:(a) => a.gap > 0, hours:true, steps:[1, 2, 3, 4, 6], same:10 / 60, fmtY:(t) => `${t}시간`,
     detail:(a, d) => `${gapStart(a, d)}부터`,
     tcols:[{ th:'간격', tm:true, v:(a) => hmHtml(a.gap) }, { th:'시작', tx:true, v:(a, d) => gapStart(a, d) }],
@@ -3884,7 +3891,8 @@ function srcNote() {
    요일 줄과 글 칸은 스크롤해도 위에 붙어 있음. 아래에 날마다 수유 횟수와 양
    1.23.0: 이유식을 누르면 1줄에 합계 g, 2줄에 메뉴별 g. 날마다 줄에 이유식 g, 그 아래 그 주 수유 ml과 이유식 g 합계(범례로 숨긴 것도 셈).
    그래프 안 우측 상단 버튼으로 전체화면(patFull): 한 시간 높이를 화면에 맞추고 날마다 값은 요일 칸 아래 칸으로
-   1.23.1: 자정에서 나뉜 박스는 수유한 날 끝 조각에도 양 한 줄, 마지막 수유부터 지금까지 점선 진행 중 박스(1분마다 다시 그림) */
+   1.23.1: 자정에서 나뉜 박스는 수유한 날 끝 조각에도 양 한 줄, 마지막 수유부터 지금까지 점선 진행 중 박스(1분마다 다시 그림)
+   1.23.2: 전체화면도 보통 화면처럼 박스가 26px 이상이면 지난 시간 줄(1.23.0의 한 시간 26px 미만이면 양만 규칙을 뺌) */
 const PAT_KINDS = { '수유':'feed', '소변대변':'diaper', '이유식':'food' };
 // HH 한 시간(보통 화면), HEAD_FULL 전체화면 요일 줄 높이, HH_MIN 전체화면 한 시간 최소(이보다 낮아야 하면 그래프를 스크롤), T 위 여백, TWO 두 줄 글이 드는 높이, ONE 한 줄, FH 이유식 박스 높이, FI 이유식 좌우 안쪽, SH 띠 높이, SI 띠 좌우 안쪽, SS 소변과 대변 띠 간격
 const PAT = { HH:26, T:8, HEAD:34, HEAD_FULL:20, HH_MIN:14, GAP_MAX:18 * 60, TWO:26, ONE:16, FH:16, FI:6, SH:6, SI:3, SS:7 };
@@ -3970,8 +3978,8 @@ function patLayout(list, sun, W, off, hh) {
     const fit = (pc) => pc.h + 0.001 >= P.ONE && patTW(m.txt, 12) + 2 <= pc.w;
     const tp = m.pieces.find((pc) => pc.start && fit(pc)) || m.pieces.filter(fit).sort((a, b) => b.h - a.h)[0];
     if (!tp) return;
-    // 한 시간이 26px보다 낮으면(전체화면) 지난 시간 줄 없이 양만(1.23.0)
-    tp.lines = HH >= P.HH && tp.h + 0.001 >= P.TWO && m.sub && patTW(m.sub, 10) + 2 <= tp.w ? 2 : 1;
+    // 조각이 26px 이상이고 너비가 들면 지난 시간 줄까지(1.23.2: 전체화면도 한 시간 높이와 상관없이)
+    tp.lines = tp.h + 0.001 >= P.TWO && m.sub && patTW(m.sub, 10) + 2 <= tp.w ? 2 : 1;
     obs[tp.day].push({ y1:tp.y, y2:tp.y + (tp.lines === 2 ? P.TWO : P.ONE) });
     // 자정에서 나뉜 박스는 수유 시각이 든 끝 조각(수유한 날 칸)에도 양 한 줄(1.23.1). 글이 시작 조각에 갔을 때만(다른 조각에 갔으면 두 번 안 씀)
     const ep = m.pieces.find((pc) => !pc.start && pc.day * 1440 + 1440 >= m.te && pc.day * 1440 < m.te);
