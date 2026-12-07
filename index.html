@@ -145,6 +145,7 @@ svg{display:block}
 .stats .soft{color:var(--muted)}
 .lines{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:3px;font-size:14px;color:var(--muted)}
 .lines b{font-weight:400;color:var(--ink)}
+.lines .nb{white-space:nowrap}   /* 요약 카드 '평균 간격 3시간 25분'은 한 덩어리로 줄바꿈(1.24.0) */
 
 /* timeline */
 .timeline{flex:1;padding:16px 16px 20px}
@@ -858,7 +859,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.23.2';
+const VERSION = '1.24.0';
 const KEY = 'babylog.v1.';
 
 /* ---------- 기본 정보 ---------- */
@@ -1536,6 +1537,19 @@ function renderFever() {
     <button class="link-btn fv-chart" type="button" data-act="chart">체온 그래프${icon('right')}</button>`;
 }
 
+/* 요약 카드의 최근 7일 1회 평균과 평균 간격(1.24.0). 그래프 '1회 수유량', '평균 수유 간격' 카드의 '최근 7일 평균'과 같은 계산:
+   chartAgg()로 날마다 모아 weekCompare()의 last(어제까지 7일, 값 있는 날의 하루 값 평균). 기록은 이 폰 기록에서
+   그 7일과 앞 하루(첫 간격의 앞 수유)의 수유만 고름. 결과 { one:1회 ml, gap:간격 시간 }, 값이 없으면 null */
+function glanceFeedAvg() {
+  const y = addDays(todayStr(), -1), from = addDays(y, -7);
+  const list = Object.values(records).filter((r) => r.type === '수유' && r.date >= from && r.date <= y && /^\d{2}:\d{2}$/.test(r.time));
+  if (!list.length) return { one:null, gap:null };
+  const ctx = chartAgg(list);
+  const m = (key) => FEED_METRICS.find((x) => x.key === key);
+  const one = m('feedOne'), gap = m('feedAvg');
+  return { one:weekCompare(ctx, one.pick, one.has).last, gap:weekCompare(ctx, gap.pick, gap.has).last };
+}
+
 function renderGlance() {
   const list = recordsOn(view);
   const feeds = list.filter((r) => r.type === '수유');
@@ -1593,6 +1607,13 @@ function renderGlance() {
       lines.push(`${medDot(med.name)}${label} <b>${esc(med.name || '약')}${hasAmount(med) ? ` ${esc(fmt(med.amount, 2))}${esc(med.unit || 'ml')}` : ''}</b>, ${ago} (${t.ap} ${t.hm})`);
     };
     medLine(latestWhere('투약', (r) => !feverTone(r.name)), '마지막 투약');
+    const fa = glanceFeedAvg();
+    if (fa.one != null || fa.gap != null) {
+      const fp = [];
+      if (fa.one != null) fp.push(`1회 평균 <b>${nf(fa.one)}ml</b>`);
+      if (fa.gap != null) fp.push(`<span class="nb">평균 간격 <b>${hmText(fa.gap * 3600000)}</b></span>`);
+      lines.push(`최근 7일 ${fp.join(', ')}`);
+    }
     const w = latestOf('체중'), k = latestOf('키');
     if (w || k) {
       const parts = [];
