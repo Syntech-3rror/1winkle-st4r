@@ -892,7 +892,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.25.0';
+const VERSION = '1.25.1';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -4670,8 +4670,9 @@ function openDaySheet(d, backCal, reuse) {
   // 이날 앨범 사진(1.25.0): 누르면 달력 대표 사진으로(시트 '사진' 탭 N열로 가족이 같이, 예전 연결 코드면 이 폰에만). 사진이 없거나 사진을 모르는 연결 코드면 줄 없음
   const ph = h('div', { class:'evday-ph' });
   body.appendChild(ph);
+  let phStrip = null, phDel = null;   // 알림 자리(1.25.1): 앨범 사진 줄은 가리지 않고 '대표 사진 빼기' 줄에 띄움
   const drawPh = () => {
-    ph.innerHTML = '';
+    ph.innerHTML = ''; phStrip = null; phDel = null;
     const alb = photoSupport === 'no' ? [] : photosOn(d);
     ph.hidden = !alb.length;
     if (!alb.length) return;
@@ -4682,13 +4683,13 @@ function openDaySheet(d, backCal, reuse) {
       const tile = photoTile(p, () => {
         setCalRep(d, p.id);
         drawPh(); if (underSheet && underSheet.box._repaint) underSheet.box._repaint();
-        toast(`${md(d)} 대표 사진을 바꿨어요`);
+        toast(`${md(d)} 대표 사진을 바꿨어요`, null, { el:phDel, below:ph.lastElementChild, avoid:phStrip });
       });
       tile.classList.add('pick');
       tile.setAttribute('aria-pressed', String(!!cur && cur.id === p.id));
       strip.appendChild(tile);
     });
-    ph.appendChild(strip);
+    ph.appendChild(strip); phStrip = strip;
     // 연결 코드가 대표 사진을 모르면(1.24.0까지) 이 폰에만 있다고 알려 줌
     if (photoRepOn === 'no') ph.appendChild(h('p', { class:'rep-note' }, '연결 코드를 새 버전으로 바꾸면 대표 사진이 가족과 같이 보여요. 지금은 이 폰에만 있어요.'));
     if (cur) {
@@ -4696,9 +4697,9 @@ function openDaySheet(d, backCal, reuse) {
       del.addEventListener('click', () => {
         setCalRep(d, '');
         drawPh(); if (underSheet && underSheet.box._repaint) underSheet.box._repaint();
-        toast('대표 사진을 뺐어요');
+        toast('대표 사진을 뺐어요', null, { below:ph.lastElementChild, avoid:phStrip });   // 빼기 버튼이 있던 자리(앨범 줄 아래)
       });
-      ph.appendChild(del);
+      ph.appendChild(del); phDel = del;
     }
   };
   drawPh();
@@ -6264,7 +6265,7 @@ function pushSettings(box) {
 
 /* ---------- 알림 ---------- */
 let toastTimer = 0;
-function toast(msg, action) {
+function toast(msg, action, at) {
   const t = $('#toast');
   t.innerHTML = `<span>${esc(msg)}</span>`;
   if (action) {
@@ -6272,9 +6273,26 @@ function toast(msg, action) {
     b.addEventListener('click', () => { t.classList.remove('show'); action.run(); });
     t.appendChild(b);
   }
+  toastPlace(t, at, !!action);
   t.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2600);
+}
+// 알림 자리(1.25.1): at이 없으면 원래 자리(아래). at = { el, below, avoid }
+// el이 있으면 그 줄의 세로 가운데에, 없으면 below 바로 아래에 띄움. 화면 안으로 넣고, 그래도 avoid(앨범 사진 줄)와 겹치면 원래 자리로
+function toastPlace(t, at, hasAction) {
+  t.style.top = ''; t.style.bottom = ''; t.style.pointerEvents = '';
+  if (!at) return;
+  const on = (e) => e && e.isConnected && e.getClientRects().length > 0;
+  const th = t.offsetHeight, vh = window.innerHeight;
+  let top = NaN;
+  if (on(at.el)) { const r = at.el.getBoundingClientRect(); top = r.top + r.height / 2 - th / 2; }
+  else if (on(at.below)) top = at.below.getBoundingClientRect().bottom + 8;
+  if (!Number.isFinite(top) || !th || th + 16 > vh) return;
+  top = Math.min(Math.max(top, 8), vh - th - 8);
+  if (on(at.avoid)) { const a = at.avoid.getBoundingClientRect(); if (top < a.bottom && top + th > a.top) return; }
+  t.style.top = `${Math.round(top)}px`; t.style.bottom = 'auto';
+  if (!hasAction) t.style.pointerEvents = 'none';   // 글만 있는 알림은 아래 버튼(대표 사진 빼기)을 막지 않게
 }
 
 /* ---------- 사진 ---------- */
