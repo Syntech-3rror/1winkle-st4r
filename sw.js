@@ -1,5 +1,12 @@
 // 반짝이: 인터넷이 끊겨도 앱 화면이 열리도록 기본 파일을 저장해 둡니다.
-const CACHE = 'babylog-v1.24.0';
+/* ---------- 채널(운영, 시험판) ----------
+   운영(app/)은 'prod', 시험판(beta/)은 'beta'. 두 폴더의 index.html과 sw.js는 이 CHANNEL 줄만 다르다(test/channel.py가 바꿈).
+   두 주소가 같은 출처라 캐시와 IndexedDB를 이름으로 나눠 쓴다. 'prod'의 이름은 예전 그대로. index.html에도 같은 덩어리가 있다 */
+const CHANNEL = 'prod';
+const CH = CHANNEL === 'beta'
+  ? { beta:true, cache:'babylog-beta-v', upqDb:'babylog-beta', photoCache:'babylog-photos-beta-v1' }
+  : { beta:false, cache:'babylog-v', upqDb:'babylog', photoCache:'babylog-photos-v1' };
+const CACHE = CH.cache + '1.25.0';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
@@ -9,7 +16,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && !k.startsWith('babylog-photos')).map((k) => caches.delete(k))))   // 사진 보관함은 남김
+      // 운영: 사진 보관함('babylog-photos'로 시작) 말고 다 지움(예전 그대로). 시험판: 자기 앱 캐시(예전 버전)만 지움(운영 캐시는 건드리지 않음)
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && (CH.beta ? k.startsWith(CH.cache) : !k.startsWith('babylog-photos'))).map((k) => caches.delete(k))))   // 사진 보관함은 남김
       .then(() => self.clients.claim())
   );
 });
@@ -184,6 +192,7 @@ async function onPush() {
 }
 
 self.addEventListener('push', (event) => {
+  if (CH.beta) return;   // 시험판은 알림을 띄우지 않음(구독도 안 함)
   event.waitUntil(onPush());
 });
 
@@ -210,7 +219,7 @@ self.addEventListener('notificationclick', (event) => {
    큐: IndexedDB 'babylog' > 'upq'(사진 한 장에 한 줄, 원본 Blob 포함). 연결 정보: 'kv' > 'cfg'(1.8.0). 진행 수: 'kv' > 'upqStats'.
    한 장씩 맡아 감(claimedAt). 맡은 쪽은 20초마다 시각을 새로 적고, 60초 넘게 안 적으면 멈춘 것으로 보고 다른 쪽이 다시 맡음.
    화면과 서비스워커를 합쳐 한 번에 3장까지. */
-const UPQ_DB = 'babylog', UPQ_VER = 2, UPQ_PAR = 3, UPQ_STALE = 60000, UPQ_BEAT = 20000, UPQ_TRIES = 5;
+const UPQ_DB = CH.upqDb, UPQ_VER = 2, UPQ_PAR = 3, UPQ_STALE = 60000, UPQ_BEAT = 20000, UPQ_TRIES = 5;
 const UPQ_HARD = ['decode', 'too_big', 'bad_photo', 'bad_id', 'bad_date', 'bad_time', 'bad_code', 'unknown_action'];   // 다시 해도 안 되는 것
 function upqOpen() {
   return new Promise((resolve, reject) => {
@@ -378,7 +387,7 @@ async function upqFinish(env, failed) {
    Background Sync('photo-upload')로 앱을 나가거나 화면이 꺼져도 큐를 올림. 크롬은 sync 한 번을 3분에서 끊어서
    (content/public/browser/background_sync_parameters.cc: kMaxSyncEventDuration 3분, 실패하면 5분, 15분 뒤 다시, 3번까지)
    2분이 지나면 새 사진은 안 맡고, 남은 게 있으면 실패로 끝내 다시 시도하게 함. 앱을 다시 열면 화면이 바로 이어서 올림 */
-const PHOTO_CACHE = 'babylog-photos-v1';
+const PHOTO_CACHE = CH.photoCache;   // 운영 'babylog-photos-v1'(맨 위 채널 설정)
 const SW_UPQ_BUDGET = 120000;
 const swCanSmall = typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined';
 // 보기용(긴 쪽 1600px)과 썸네일(480px). 안 되면 null(화면이 만듦)
@@ -411,10 +420,10 @@ async function swPhotoDone(data, it) {
 async function swPhotos() {
   const budget = Number(await upqKv('upqBudget').catch(() => 0)) || SW_UPQ_BUDGET;   // 시험에서만 kv로 줄임
   const r = await upqRun({
-    owner:`sw-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, v:CACHE.replace('babylog-v', ''),
+    owner:`sw-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, v:CACHE.replace(CH.cache, ''),
     small:swCanSmall ? swSmall : null, deadline:Date.now() + budget, onDone:swPhotoDone,
     visible:async () => (await swWindows()).some((w) => w.visibilityState === 'visible'),
-    notify:(title, body) => (self.Notification && Notification.permission === 'granted'
+    notify:(title, body) => (!CH.beta && self.Notification && Notification.permission === 'granted'
       ? self.registration.showNotification(title, { body, tag:'babylog-photos', icon:'icon-192.png', badge:'badge-96.png', data:{ url:self.registration.scope, album:true } }) : null),
     finishedHere:async (st, failed) => (await swWindows()).forEach((w) => w.postMessage({ type:'upq-finish', done:st.done, failed })),
   });

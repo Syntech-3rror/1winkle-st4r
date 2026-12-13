@@ -6,13 +6,24 @@
 <title>반짝이</title>
 <meta name="theme-color" id="themeColor" content="#F2F4F7">
 <script>
+/* ---------- 채널(운영, 시험판) ----------
+   운영(app/)은 'prod', 시험판(beta/)은 'beta'. 두 폴더의 index.html과 sw.js는 이 CHANNEL 줄만 다르다(test/channel.py가 바꿈).
+   두 주소가 같은 출처(syntech-3rror.github.io)라 폰 저장(localStorage, IndexedDB, Cache Storage)을 이름으로 나눠 쓴다.
+   'prod'의 이름은 예전 그대로라 운영 폰 기록이 그대로 이어진다. sw.js에도 같은 덩어리가 있다 */
+var CHANNEL = 'prod';
+var CH = CHANNEL === 'beta'
+  ? { beta:true, key:'babylog-beta.v1.', recDb:'babylog-beta-recs', upqDb:'babylog-beta', photoCache:'babylog-photos-beta-v1' }
+  : { beta:false, key:'babylog.v1.', recDb:'babylog-recs', upqDb:'babylog', photoCache:'babylog-photos-v1' };
+if (CH.beta) { document.title = '반짝이 시험판'; document.documentElement.setAttribute('data-ch', 'beta'); }   // 시험판 표시(맨 위 작은 띠는 CSS)
+</script>
+<script>
 (function () {
   var m = 'system';
-  try { var v = localStorage.getItem('babylog.v1.theme'); if (v) m = JSON.parse(v); } catch (e) {}
+  try { var v = localStorage.getItem(CH.key + 'theme'); if (v) m = JSON.parse(v); } catch (e) {}
   var dark = m === 'dark' || (m !== 'light' && m !== 'time' && !!(window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches));
   if (m === 'time') {   // 시간(1.7.0): 블랙 시작~끝 사이는 블랙
     var t = { start:'21:00', end:'07:00' };
-    try { var tv = JSON.parse(localStorage.getItem('babylog.v1.themeTime')); if (tv && tv.start && tv.end) t = tv; } catch (e) {}
+    try { var tv = JSON.parse(localStorage.getItem(CH.key + 'themeTime')); if (tv && tv.start && tv.end) t = tv; } catch (e) {}
     var mi = function (x) { var a = String(x).split(':'); return a[0] * 60 + +a[1]; };
     var n = new Date(), c = n.getHours() * 60 + n.getMinutes(), s = mi(t.start), en = mi(t.end);
     dark = s < en ? (c >= s && c < en) : s > en ? (c >= s || c < en) : false;
@@ -53,6 +64,7 @@
   --font:"Nunito","Cafe24Ssurround",system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
   --p-baby:#E39A2D;--p-dad:#3B6FD4;--p-mom:#D85C8A;--p-all:#2B8C4E;
   --cb-baby:var(--p-baby);--cb-dad:var(--p-dad);--cb-mom:var(--p-mom);--cb-all:#27854A;--ci-baby:#1D1D1F;--ci-dad:#fff;--ci-mom:#1D1D1F;--ci-all:#fff;
+  --cal-pho:#EEEAF8;--ph-on:#fff;
   --kb:0px;
 }
 :root{color-scheme:light}
@@ -69,6 +81,7 @@
     --pfg:#FFA27A;--pnb:#302B22;--pns:#E0B45E;--pnt:#FFF4D6;--pxb:rgba(20,26,48,0.55);--pxl:rgba(255,255,255,0.55);--pxi:rgba(255,255,255,0.9);
     --p-baby:#D99A35;--p-dad:#5C88EE;--p-mom:#DB6A9C;--p-all:#2C9560;
     --cb-all:var(--p-all);--ci-baby:#131A2C;--ci-dad:#131A2C;--ci-mom:#131A2C;--ci-all:#131A2C;
+    --cal-pho:#2A2F58;--ph-on:#131A2C;
 }
 *,*::before,*::after{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -92,6 +105,9 @@ svg{display:block}
 .pill{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:17px;background:var(--surface);font-size:13px;color:var(--muted);white-space:nowrap}
 .pill i{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
 .up-line{display:flex;justify-content:flex-end}
+/* 시험판 표시(채널 'beta'일 때 맨 위 채널 설정이 html에 data-ch를 붙임). 맨 위 여백을 조금 늘려 그 자리에 */
+:root[data-ch="beta"] .top{padding-top:calc(env(safe-area-inset-top) + 22px)}
+:root[data-ch="beta"] .top::before{content:'시험판';position:absolute;top:calc(env(safe-area-inset-top) + 4px);left:18px;padding:0 7px;border-radius:8px;background:var(--ink);color:var(--bg);font-size:11px;line-height:16px;pointer-events:none}
 .up-line:has(.up-pill[hidden]){display:none}
 .up-pill{height:30px;margin-top:6px;padding:0 12px;font-size:13px}
 .up-pill[data-s="busy"] i{background:var(--photo);animation:upblink 1.2s ease-in-out infinite}
@@ -428,6 +444,23 @@ span.chip{display:inline-flex;align-items:center}
 .cal-chips{display:flex;flex-direction:column;gap:2px;width:100%;min-width:0}
 .cal-chip{display:block;width:100%;height:16px;padding:0 2px;border-radius:3px;background:var(--cb);color:var(--ci);font-size:11.5px;letter-spacing:-.3px;line-height:16px;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:clip}
 .cal-more{display:block;height:16px;font-size:11px;line-height:16px;color:var(--muted);font-family:"Nunito",var(--font);font-weight:700}
+/* 달력 대표 사진(1.25.0): 칸 뒤에 썸네일을 깔고 어둡게 덮어 날짜와 칩이 읽히게. 사진은 있는데 대표가 없는 날은 옅은 음영(pho) */
+.cal-day.ph{position:relative;background:var(--surface-2) center/cover no-repeat;border-radius:8px}
+.cal-day.ph::before{content:"";position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.3));border-radius:inherit;pointer-events:none}
+.cal-day.ph>*{position:relative}
+.cal-day.ph .n{background:rgba(0,0,0,.45);color:#fff}
+.cal-day.ph.today .n{background:var(--lamp);color:var(--lamp-ink)}
+.cal-day.ph.sel .n{box-shadow:0 0 0 2px #fff}
+.cal-day.ph.gone .n,.cal-day.ph.other .n{opacity:.75}
+.cal-day.ph .cal-more{color:#fff}
+.cal-day.pho{background:var(--cal-pho);border-radius:8px}
+.cal-legend .cal-pho-key{width:12px;height:12px;border-radius:3px;background:var(--cal-pho);box-shadow:inset 0 0 0 1px var(--line)}
+.evday-ph{margin-top:14px}
+.evday-ph .fl{margin:0 2px 6px;font-size:14px;color:var(--muted)}
+.ptile.pick[aria-pressed="true"]{outline:3px solid var(--photo);outline-offset:-3px}
+.ptile.pick[aria-pressed="true"]::after{content:"대표";position:absolute;left:4px;top:4px;padding:0 7px;border-radius:999px;background:var(--photo);color:var(--ph-on);font-size:11px;line-height:17px}
+.evday-ph .chip{margin-top:8px}
+.evday-ph .rep-note{margin:6px 2px 0;font-size:12.5px;line-height:1.45;color:var(--muted)}
 .evday-empty{margin:6px 2px 4px;padding:14px;border-radius:14px;background:var(--surface-2);color:var(--muted);font-size:15px;text-align:center}
 .cal-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin:8px 0 2px;font-size:13px;color:var(--muted)}
 .cal-legend span{display:inline-flex;align-items:center;gap:5px}
@@ -859,8 +892,8 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.24.0';
-const KEY = 'babylog.v1.';
+const VERSION = '1.25.0';
+const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
 const META = {
@@ -1263,6 +1296,10 @@ async function sync() {
     if (mealOutbox.length) {
       try { await sendMeals(); } catch (e) { if (e.code === 'unknown_action') mealOld = true; else throw e; }
     }
+    let repOld = false;   // 달력 대표 사진을 모르는 예전 연결 코드(1.25.0): 대표는 이 폰 calPhotos에만
+    if (Object.keys(calRepOutbox).length && photoRepOn !== 'no') {
+      try { await sendCalReps(); } catch (e) { if (e.code === 'unknown_action') repOld = true; else throw e; }
+    }
     const act = activeFever();
     const from = act && act.start.date < addDays(view, -2) && view === todayStr() ? act.start.date : addDays(view, -2), to = view;
     const res = await api('sync', { from, to, photosVer, eventsVer, mealsVer, foodSig:foodLog.length ? foodSig : '', device:pushDevice() });
@@ -1273,6 +1310,24 @@ async function sync() {
       if (Array.isArray(res.photos)) setPhotos(res.photos.map(normPhoto).filter((x) => x.id));
       photosVer = res.photosVer;
     }
+    if (repOld || res.photosVer === undefined || res.photoRep !== true) {
+      // 예전 연결 코드: 못 보낸 선택은 이 폰 값으로 옮겨 그대로 보이게
+      photoRepOn = 'no';
+      Object.keys(calRepOutbox).forEach((d) => { if (calRepOutbox[d]) calPhotos[d] = calRepOutbox[d]; else delete calPhotos[d]; });
+      calRepOutbox = {};
+    } else if (photoRepOn !== 'yes') {
+      // 연결 코드가 막 새 버전이 됨: 예전 코드가 준 목록에는 rep가 없으니 한 번 다시 받고,
+      // 이 폰에만 있던 대표를 올림(그날 시트 대표가 없고 사진이 아직 그날일 때만). 올릴 것을 대기에 옮기고 이 폰 값은 비움
+      if (!Array.isArray(res.photos)) {
+        const r2 = await api('photos');
+        if (Array.isArray(r2.photos)) { setPhotos(r2.photos.map(normPhoto).filter((x) => x.id)); photosVer = r2.photosVer; }
+      }
+      Object.keys(calPhotos).forEach((d) => { if (!hasOwn(calRepOutbox, d) && !sheetRep(d) && photoAt(d, calPhotos[d])) calRepOutbox[d] = calPhotos[d]; });
+      calPhotos = {};
+      photoRepOn = 'yes';
+      if (Object.keys(calRepOutbox).length) syncAgain = true;
+    }
+    saveCalRep();
     savePhotos();
     const hadRepeat = eventRepeat === 'yes';
     if (evOld || res.eventsVer === undefined) { eventSupport = 'no'; eventRepeat = 'no'; }
@@ -1330,7 +1385,7 @@ async function sync() {
 function updatePill() {
   const pill = $('#syncPill');
   let s = 'local', text = '이 폰에만 저장';
-  const n = outbox.length + eventOutbox.length + mealOutbox.length;   // 일정, 식단 대기분도 같이
+  const n = outbox.length + eventOutbox.length + mealOutbox.length + Object.keys(calRepOutbox).length;   // 일정, 식단, 달력 대표 사진(1.25.0) 대기분도 같이
   if (PREVIEW) { s = 'local'; text = '미리보기'; }
   else if (!connected()) { s = 'local'; text = n ? `이 폰에만 저장, ${n}건` : '이 폰에만 저장'; }
   else if (syncing) { s = 'busy'; text = '업데이트 중'; }
@@ -2929,7 +2984,7 @@ let chartAll = null, chartBusy = false, chartErr = '', chartUI = null, chartResi
    그래프를 열면 저장된 것으로 바로 그린 뒤 연결 코드의 recLog로 그 번호 뒤에 바뀐 것만 받아 덧붙임. 바뀐 게 있을 때만 다시 그림.
    전체를 다시 받는 때: 처음, recLog가 full(번호가 오래됨, 시트를 손으로 고침), 받은 지 하루가 지남, 예전 연결 코드(seq 없음), '기록 전체 다시 받기'.
    저장이 안 되거나 깨졌거나 인터넷이 없으면 예전처럼(메모리에만, 받은 것만). 가족 코드나 연결 주소가 바뀌면 지움 */
-const RC_DB = 'babylog-recs', RC_DAY = 24 * 3600 * 1000;
+const RC_DB = CH.recDb, RC_DAY = 24 * 3600 * 1000;
 let chartCacheTried = false, chartCacheLoading = false, chartQuiet = false, chartForce = false, rcChain = Promise.resolve();
 const rcScope = () => `${cfg.apiUrl}\n${cfg.code}`;
 function rcDb() {
@@ -4612,6 +4667,41 @@ function openDaySheet(d, backCal, reuse) {
   const body = h('div', { class:'evday' });
   const list = evRange(d, d).sort(evCmp);
   body.innerHTML = list.length ? `<ul class="evl">${list.map((e) => evItem(e, new Date())).join('')}</ul>` : '<p class="evday-empty">이날은 일정이 없어요</p>';
+  // 이날 앨범 사진(1.25.0): 누르면 달력 대표 사진으로(시트 '사진' 탭 N열로 가족이 같이, 예전 연결 코드면 이 폰에만). 사진이 없거나 사진을 모르는 연결 코드면 줄 없음
+  const ph = h('div', { class:'evday-ph' });
+  body.appendChild(ph);
+  const drawPh = () => {
+    ph.innerHTML = '';
+    const alb = photoSupport === 'no' ? [] : photosOn(d);
+    ph.hidden = !alb.length;
+    if (!alb.length) return;
+    const cur = calPhotoOf(d);
+    ph.appendChild(h('p', { class:'fl' }, `이날 앨범 사진 ${alb.length}장, 눌러서 대표로 골라요`));
+    const strip = h('div', { class:'strip' });
+    alb.forEach((p) => {
+      const tile = photoTile(p, () => {
+        setCalRep(d, p.id);
+        drawPh(); if (underSheet && underSheet.box._repaint) underSheet.box._repaint();
+        toast(`${md(d)} 대표 사진을 바꿨어요`);
+      });
+      tile.classList.add('pick');
+      tile.setAttribute('aria-pressed', String(!!cur && cur.id === p.id));
+      strip.appendChild(tile);
+    });
+    ph.appendChild(strip);
+    // 연결 코드가 대표 사진을 모르면(1.24.0까지) 이 폰에만 있다고 알려 줌
+    if (photoRepOn === 'no') ph.appendChild(h('p', { class:'rep-note' }, '연결 코드를 새 버전으로 바꾸면 대표 사진이 가족과 같이 보여요. 지금은 이 폰에만 있어요.'));
+    if (cur) {
+      const del = h('button', { class:'chip', type:'button' }, '대표 사진 빼기');
+      del.addEventListener('click', () => {
+        setCalRep(d, '');
+        drawPh(); if (underSheet && underSheet.box._repaint) underSheet.box._repaint();
+        toast('대표 사진을 뺐어요');
+      });
+      ph.appendChild(del);
+    }
+  };
+  drawPh();
   body.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-id]');
     if (b) { const e = events[b.dataset.id]; if (e) openEventSheet(e, null, backDay); }
@@ -4715,14 +4805,19 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
         byDay.get(d).push(e);
       }
     });
+    // 대표 사진(1.25.0): 있으면 칸 뒤에 썸네일(ph), 사진은 있는데 대표가 없으면 옅은 음영(pho). 사진을 모르는 연결 코드면 없음
+    const phOn = photoSupport !== 'no', phDays = new Set(phOn ? photos.map((p) => p.date) : []), phLoad = [];
     let grid = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(start, i);
       const day = (byDay.get(d) || []).sort(evCmp);
       const wd = i % 7;
-      const cls = ['cal-day', d.slice(0, 7) !== mon ? 'other' : d < t ? 'gone' : '', d === t ? 'today' : '', d === sel ? 'sel' : '', wd === 0 ? 'sun' : wd === 6 ? 'sat' : ''].filter(Boolean).join(' ');   // 지난 날은 gone(.past는 글자를 다 회색으로 덮어서)
+      const rep = phOn ? calPhotoOf(d) : null;
+      const cls = ['cal-day', d.slice(0, 7) !== mon ? 'other' : d < t ? 'gone' : '', d === t ? 'today' : '', d === sel ? 'sel' : '', wd === 0 ? 'sun' : wd === 6 ? 'sat' : '', rep ? 'ph' : phDays.has(d) ? 'pho' : ''].filter(Boolean).join(' ');   // 지난 날은 gone(.past는 글자를 다 회색으로 덮어서)
       const label = `${evDayLong(d)}${day.length ? `, 일정 ${day.length}개: ${day.map((e) => e.title).join(', ')}` : ''}`;
-      grid += `<button class="${cls}" type="button" data-d="${d}" aria-label="${esc(label)}" aria-pressed="${d === sel}"><span class="n">${parseD(d).getDate()}</span><span class="cal-chips">${chips(day)}</span></button>`;
+      const u = rep ? purl.get(`t/${rep.id}`) : '';   // 이미 받아 둔 썸네일은 바로, 아니면 그린 뒤 캐시나 photoThumbs로
+      if (rep && !u) phLoad.push([d, rep]);
+      grid += `<button class="${cls}" type="button" data-d="${d}" aria-label="${esc(label)}" aria-pressed="${d === sel}"${u ? ` style="background-image:url('${u}')"` : ''}><span class="n">${parseD(d).getDate()}</span><span class="cal-chips">${chips(day)}</span></button>`;
     }
     const groups = new Map([[sel, []]]);
     const endD = addDays(sel, 59);
@@ -4741,9 +4836,13 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     body.innerHTML = `${modeBar()}${note}<div class="cal-nav"><button class="arrow" type="button" data-act="prev" aria-label="이전 달">${icon('left')}</button><h3>${y}년 ${m}월</h3><button class="arrow" type="button" data-act="next" aria-label="다음 달">${icon('right')}</button></div>
       <div class="cal-swipe${slide ? ` go-${slide}` : ''}"><div class="cal-week">${WEEK.map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>
       <div class="cal-grid">${grid}</div></div>
-      <p class="cal-legend">${EV_WHO.map((w) => `<span>${whoDot(w)}${esc(whoName(w))}</span>`).join('')}</p>
+      <p class="cal-legend">${EV_WHO.map((w) => `<span>${whoDot(w)}${esc(whoName(w))}</span>`).join('')}${phOn && photos.length ? '<span><i class="cal-pho-key"></i>사진 있는 날</span>' : ''}</p>
       ${list}`;
     paintHead();
+    phLoad.forEach(([d, p]) => photoSrc('t', p).then((src) => {
+      const now = calPhotoOf(d), c = src && now && now.id === p.id && body.querySelector(`.cal-day.ph[data-d="${d}"]`);   // 그사이 대표를 바꿨으면 안 씀
+      if (c) c.style.backgroundImage = `url('${src}')`;
+    }));
   };
   // 달 넘기기: 버튼과 스와이프가 같이 씀. 넘어갈 때 0.2초 옆으로 밀리는 효과
   let slide = '';
@@ -6000,6 +6099,7 @@ function takePush(p) {
 const b64uBytes = (x) => { const b = atob(x.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - x.length % 4) % 4)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
 // 켜기: 권한을 묻고 구독해서 연결 코드에 등록. 'ok', 'denied', 'unsupported', 'nokey'
 async function pushOn() {
+  if (CH.beta) return 'unsupported';   // 시험판은 푸시 구독을 안 함(같은 폰에서 운영 알림과 겹치지 않게)
   if (!pushCapable()) return 'unsupported';
   if (!pushInfo || !pushInfo.key) return 'nokey';
   const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
@@ -6179,7 +6279,7 @@ function toast(msg, action) {
 
 /* ---------- 사진 ---------- */
 // 원본은 그대로 구글 드라이브 '반짝이 사진'에, 앱에서는 보기용(긴 쪽 1600px)과 썸네일(480px)을 써요.
-const PCACHE = 'babylog-photos-v1';
+const PCACHE = CH.photoCache;   // 운영 'babylog-photos-v1'(맨 위 채널 설정)
 const MAX_PHOTO = 30 * 1024 * 1024;
 let photos = PREVIEW ? [] : store.get('photos', []);
 let photosVer = PREVIEW ? 0 : store.get('photosVer', -1);
@@ -6187,9 +6287,57 @@ let photoSupport = PREVIEW ? 'yes' : store.get('photoSupport', '');
 let demoBackend = null;   // 미리보기 복사본에서만 채워짐
 let albumRedraw = null;
 let picsSig = '';
+// 달력 대표 사진(1.25.0): 시트 '사진' 탭 N열 '대표'(받은 photos의 rep)로 가족이 같이 봄.
+// 고르고 아직 못 보낸 것은 calRepOutbox {날짜: 사진 id, 빼기는 ''}(날짜별 마지막 것만), 다음 sync에 photoRep으로 보냄.
+// 연결 코드가 대표 사진을 모르면(photoRepOn 'no', 1.24.0까지) 이 폰 calPhotos {날짜: 사진 id}에만
+const plainObj = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {});
+let calPhotos = plainObj(PREVIEW ? null : store.get('calPhotos', {}));
+let calRepOutbox = plainObj(PREVIEW ? null : store.get('calRepOutbox', {}));
+let photoRepOn = PREVIEW ? 'yes' : store.get('photoRepOn', '');   // 'yes' 연결 코드가 앎, 'no' 모름, '' 아직 모름
+const saveCalRep = () => { if (PREVIEW) return; store.set('calPhotos', calPhotos); store.set('calRepOutbox', calRepOutbox); store.set('photoRepOn', photoRepOn); };
+const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+// 그날 사진 중 그 id. 지웠거나 다른 날로 옮긴 사진이면 없음
+const photoAt = (d, id) => (id ? photos.find((p) => p.id === id && p.date === d) || null : null);
+// 시트의 그날 대표. 둘 이상이면(손으로 고친 시트) 수정시각이 가장 늦은 것
+const sheetRep = (d) => photos.filter((p) => p.date === d && p.rep).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0] || null;
+// 그날 대표 사진: 못 보낸 선택 > 시트 대표 > (연결 코드를 모르거나 아직 모를 때) 이 폰 값
+const calPhotoOf = (d) => {
+  if (photoRepOn !== 'no') {
+    if (hasOwn(calRepOutbox, d)) return photoAt(d, calRepOutbox[d]);
+    const r = sheetRep(d);
+    if (r) return r;
+  }
+  return photoAt(d, calPhotos[d]);
+};
+// 대표 고르기(id)와 빼기(''): 화면은 바로 바뀌고, 시트에는 다음 sync에
+function setCalRep(d, id) {
+  if (photoRepOn === 'no') { if (id) calPhotos[d] = id; else delete calPhotos[d]; }
+  else { calRepOutbox[d] = id; delete calPhotos[d]; scheduleSync(); }
+  saveCalRep(); updatePill();
+}
+// 못 보낸 대표 선택을 시트로. 사진이 지워졌거나 다른 날로 옮겨졌으면(bad_id) 그 선택은 버림. unknown_action과 연결 오류는 부른 쪽으로
+async function sendCalReps() {
+  for (const d of Object.keys(calRepOutbox)) {
+    const id = calRepOutbox[d];
+    try {
+      await api('photoRep', { date:d, id });
+      photos.forEach((p) => { if (p.date === d) p.rep = p.id === id; });   // 새 사진 목록을 받기 전에도 화면이 맞게
+    } catch (e) {
+      if (e.code !== 'bad_id' && e.code !== 'bad_date') throw e;
+    }
+    if (calRepOutbox[d] === id) delete calRepOutbox[d];   // 보내는 사이 또 골랐으면 남김
+    saveCalRep();
+  }
+}
+function calPhotoPrune() {   // 사진 목록이 바뀔 때 없는 사진을 가리키는 이 폰 값은 지움
+  let changed = false;
+  Object.keys(calPhotos).forEach((d) => { if (!photoAt(d, calPhotos[d])) { delete calPhotos[d]; changed = true; } });
+  if (changed && !PREVIEW) store.set('calPhotos', calPhotos);
+}
 const savePhotos = () => {
   if (PREVIEW) return;
   store.set('photos', photos); store.set('photosVer', photosVer); store.set('photoSupport', photoSupport);
+  calPhotoPrune();
 };
 const pkey = (p) => `${p.date} ${p.time} ${p.createdAt || ''} ${p.id}`;
 const photosOn = (date) => photos.filter((p) => p.date === date).sort((a, b) => pkey(a).localeCompare(pkey(b)));
@@ -6199,7 +6347,7 @@ function normPhoto(p) {
     id:String(p.id || ''), date:String(p.date || ''), time:String(p.time || '').slice(0, 5), memo:String(p.memo || ''), name:String(p.name || ''),
     w:Number(p.w) || 0, h:Number(p.h) || 0, size:Number(p.size) || 0,
     orig:String(p.orig || ''), view:String(p.view || ''), thumb:String(p.thumb || ''),
-    createdAt:String(p.createdAt || ''), updatedAt:String(p.updatedAt || ''),
+    createdAt:String(p.createdAt || ''), updatedAt:String(p.updatedAt || ''), rep:p.rep === true,   // rep: 시트 N열 '대표'(1.25.0)
   };
 }
 function setPhotos(list) {
@@ -6439,7 +6587,7 @@ async function sendPhoto(item, memo) {
    큐: IndexedDB 'babylog' > 'upq'(사진 한 장에 한 줄, 원본 Blob 포함). 연결 정보: 'kv' > 'cfg'(1.8.0). 진행 수: 'kv' > 'upqStats'.
    한 장씩 맡아 감(claimedAt). 맡은 쪽은 20초마다 시각을 새로 적고, 60초 넘게 안 적으면 멈춘 것으로 보고 다른 쪽이 다시 맡음.
    화면과 서비스워커를 합쳐 한 번에 3장까지. */
-const UPQ_DB = 'babylog', UPQ_VER = 2, UPQ_PAR = 3, UPQ_STALE = 60000, UPQ_BEAT = 20000, UPQ_TRIES = 5;
+const UPQ_DB = CH.upqDb, UPQ_VER = 2, UPQ_PAR = 3, UPQ_STALE = 60000, UPQ_BEAT = 20000, UPQ_TRIES = 5;
 const UPQ_HARD = ['decode', 'too_big', 'bad_photo', 'bad_id', 'bad_date', 'bad_time', 'bad_code', 'unknown_action'];   // 다시 해도 안 되는 것
 function upqOpen() {
   return new Promise((resolve, reject) => {
@@ -6715,6 +6863,7 @@ function upqFinishToast(done, failed) {
   else if (done) toast(`사진 ${done}장 올렸어요`, { label:'앨범 보기', run:() => openAlbum() });
 }
 async function upqNotifyPage(title, body) {
+  if (CH.beta) return;   // 시험판은 알림을 띄우지 않음
   if (!('Notification' in window) || Notification.permission !== 'granted') return;   // 권한은 묻지 않음
   const reg = await navigator.serviceWorker.ready;
   await reg.showNotification(title, { body, tag:'babylog-photos', icon:'icon-192.png', badge:'badge-96.png', data:{ url:reg.scope, album:true } });
@@ -7316,7 +7465,8 @@ function openSettings(first) {
     body._test = test;
 
     const pushBox = $('#sPushBox', body);
-    if (pushInfo && connected()) { pushBox.hidden = false; body._push = pushSettings(pushBox); }   // 알림을 아는 연결 코드일 때만
+    if (CH.beta) { pushBox.hidden = false; pushBox.innerHTML = '<h3>알림</h3><p class="note" style="margin-top:0">시험판에서는 알림이 꺼져 있어요</p>'; }   // 시험판: 알림 설정 대신 한 줄
+    else if (pushInfo && connected()) { pushBox.hidden = false; body._push = pushSettings(pushBox); }   // 알림을 아는 연결 코드일 때만
 
     const inviteBox = $('#sInviteBox', body);
     inviteBox.hidden = !connected();
