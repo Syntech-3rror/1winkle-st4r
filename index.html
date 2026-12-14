@@ -670,6 +670,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
 .note{margin:10px 2px 0;font-size:14px;color:var(--muted)}
 .note.ok{color:var(--ok)} .note.bad{color:var(--danger)}
+.note.lasterr{margin-top:6px;font-size:12px;overflow-wrap:anywhere}
 .ver{margin:14px 2px 4px;font-size:12px;color:var(--muted)}
 .choice{display:grid;gap:8px;margin-top:4px}
 .choice .primary,.choice .del{width:100%}
@@ -892,7 +893,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.25.1';
+const VERSION = '1.25.2';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -1241,8 +1242,27 @@ function feverNo(r) {
 /* ---------- 구글 시트와 주고받기 ---------- */
 const connected = () => !PREVIEW && !!cfg.apiUrl && !!cfg.code;
 let syncing = false, syncAgain = false, syncError = '', syncTimer = 0;
+// 1.25.2: 마지막 동기화 오류. syncFail은 전체 실패(syncError와 같이), syncWarn은 부가 단계만 실패(기록 동기화는 끝남). { step, code, at }
+let syncFail = null, syncWarn = null;
+const SYNC_STEPS = { batch:'기록 올리기', sync:'기록 받기', photoRep:'달력 대표 사진', events:'일정', meals:'이유식 식단', noise:'백색소음 링크', foods:'이유식 메뉴' };
+// 예외의 오류 이름: 서버와 연결 오류는 문자열 code. 그 밖(숫자 code의 DOMException, code 없음)은 앱 안 오류로 'app_<이름>'
+const errCode = (e) => (e && typeof e.code === 'string' && e.code ? e.code : `app_${String((e && e.name) || 'error').slice(0, 30)}`);
+// 화면에 보일 오류 이름: 길면 자르고, id처럼 긴 글자 덩어리는 가림(서버 오류 글에 파일이나 시트 id가 섞여 와도 안 보이게)
+const errShow = (c) => String(c || '').replace(/[A-Za-z0-9_-]{25,}/g, '…').slice(0, 80);
 
+// 일시 오류(잠금 대기 초과, 시간 초과, 응답이 깨짐)는 1초 뒤 한 번만 다시 보냄(1.25.2).
+// 같은 값을 덮어쓰거나 읽기만 하는 요청만. photoAdd(사진 큐가 따로 다룸), 지우기, 알림 쪽은 안 함
+const API_RETRY = new Set(['ping', 'sync', 'batch', 'prefs', 'photos', 'photoRep', 'eventBatch', 'mealBatch', 'recLog']);
+const apiRetryable = (code) => code === 'bad_response' || /lock|잠금|timed out|시간/i.test(String(code || ''));
 async function api(action, payload, conf, timeoutMs) {
+  try { return await apiOnce(action, payload, conf, timeoutMs); }
+  catch (e) {
+    if (!API_RETRY.has(action) || !apiRetryable(e.code)) throw e;
+    await new Promise((r) => setTimeout(r, 1000));
+    return apiOnce(action, payload, conf, timeoutMs);
+  }
+}
+async function apiOnce(action, payload, conf, timeoutMs) {
   const c = conf || cfg;
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = setTimeout(() => ctrl && ctrl.abort(), timeoutMs || 25000);
@@ -1268,6 +1288,17 @@ async function sync() {
   if (syncing) { syncAgain = true; return; }
   syncing = true; updatePill();
   let fresh = false;
+  let stage = 'batch', warn = null;
+  // 부가 단계(1.25.2): 서버 오류로 실패하면 그 단계 대기분은 그대로 두고 다음 단계로(기록 동기화는 끝까지). 연결 오류와 bad_code는 전체를 멈춤
+  const side = async (step, fn) => {
+    try { await fn(); }
+    catch (e) {
+      const c = errCode(e);
+      if (c === 'network' || c === 'offline' || c === 'bad_code') throw e;
+      if (!warn) warn = { step, code:c, at:Date.now() };
+      console.warn('동기화 부가 단계가 실패해 다음에 다시 해요', step, errShow(c));
+    }
+  };
   try {
     let guard = 0;
     const later = [];   // 예전 연결 코드가 모르는 종류(발열)는 코드를 바꿀 때까지 이 폰에 두고 다시 보냄
@@ -1282,24 +1313,27 @@ async function sync() {
       if (res.results && res.results.some((x) => !x.ok)) console.warn('일부 기록을 시트가 받지 않았어요', res.results);
     }
     if (later.length) { outbox = later.concat(outbox); saveOutbox(); }
-    await sendNoise();   // 백색소음 유튜브 링크 목록(1.17.0)
+    await side('noise', sendNoise);   // 백색소음 유튜브 링크 목록(1.17.0)
     if (foodsDirty) {
-      const ver = foodsVer;
-      await api('prefs', { foods:foodList });
-      if (ver === foodsVer) { foodsDirty = false; store.set('foodsDirty', false); }
+      await side('foods', async () => {
+        const ver = foodsVer;
+        await api('prefs', { foods:foodList });
+        if (ver === foodsVer) { foodsDirty = false; store.set('foodsDirty', false); }
+      });
     }
     let evOld = false;   // 일정을 모르는 예전 연결 코드: 일정만 이 폰에 두고 기록 동기화는 그대로
     if (eventOutbox.length) {
-      try { await sendEvents(); } catch (e) { if (e.code === 'unknown_action') evOld = true; else throw e; }
+      await side('events', async () => { try { await sendEvents(); } catch (e) { if (e.code === 'unknown_action') evOld = true; else throw e; } });
     }
     let mealOld = false;   // 식단을 모르는 예전 연결 코드: 식단만 이 폰에 두고 나머지 동기화는 그대로(1.10.0)
     if (mealOutbox.length) {
-      try { await sendMeals(); } catch (e) { if (e.code === 'unknown_action') mealOld = true; else throw e; }
+      await side('meals', async () => { try { await sendMeals(); } catch (e) { if (e.code === 'unknown_action') mealOld = true; else throw e; } });
     }
     let repOld = false;   // 달력 대표 사진을 모르는 예전 연결 코드(1.25.0): 대표는 이 폰 calPhotos에만
     if (Object.keys(calRepOutbox).length && photoRepOn !== 'no') {
-      try { await sendCalReps(); } catch (e) { if (e.code === 'unknown_action') repOld = true; else throw e; }
+      await side('photoRep', async () => { try { await sendCalReps(); } catch (e) { if (e.code === 'unknown_action') repOld = true; else throw e; } });
     }
+    stage = 'sync';
     const act = activeFever();
     const from = act && act.start.date < addDays(view, -2) && view === todayStr() ? act.start.date : addDays(view, -2), to = view;
     const res = await api('sync', { from, to, photosVer, eventsVer, mealsVer, foodSig:foodLog.length ? foodSig : '', device:pushDevice() });
@@ -1368,13 +1402,15 @@ async function sync() {
     store.set('latest', latestServer);
     pruneCache();
     saveRecords();
-    syncError = '';
+    syncError = ''; syncFail = null;
     fresh = true;
     const act2 = activeFever();
     if (act2 && view === todayStr() && act2.start.date < from) syncAgain = true;   // 발열 시작일부터 다시 받기
   } catch (e) {
-    syncError = e.code || 'network';
+    syncError = errCode(e);   // 문자열 code가 없는 예외는 'app_<이름>'(1.25.2, 예전에는 'network')
+    syncFail = { step:stage, code:syncError, at:Date.now() };
   } finally {
+    syncWarn = warn;
     syncing = false;
     render();
     if (fresh) autoEndFever();
@@ -1391,6 +1427,7 @@ function updatePill() {
   else if (syncing) { s = 'busy'; text = '업데이트 중'; }
   else if (syncError === 'bad_code') { s = 'err'; text = '가족 코드 확인'; }
   else if (syncError === 'offline' || syncError === 'network') { s = 'wait'; text = n ? `오프라인, ${n}건 대기` : '오프라인'; }
+  else if (syncError.startsWith('app_')) { s = 'wait'; text = '업데이트 다시 시도 중'; }   // 앱 안 오류(1.25.2): 다음 sync에 다시
   else if (syncError) { s = 'err'; text = '연결 확인 필요'; }
   else if (n) { s = 'wait'; text = `${n}건 대기`; }
   else { s = 'ok'; text = '업데이트 완료'; }
@@ -7389,6 +7426,7 @@ function openSettings(first) {
       <label class="lbl">가족 코드<input class="text-input" id="sCode" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <div class="row"><button class="chip" type="button" id="sTest">연결 확인</button></div>
       <p class="note" id="sMsg"></p>
+      <p class="note lasterr" id="sLastErr" hidden></p>
     </section>
     <section class="set" id="sPushBox" hidden></section>
     <section class="set" id="sInviteBox"><h3>가족 초대</h3>
@@ -7479,7 +7517,29 @@ function openSettings(first) {
       try { await api('ping', {}, { apiUrl:u, code:c }); showMsg('연결됐어요.', 'ok'); return true; }
       catch (e) { showMsg(e.code === 'bad_code' ? '가족 코드가 시트에 적어 둔 코드와 달라요.' : e.code === 'offline' ? '인터넷에 연결되지 않았어요.' : '연결 주소에 접속하지 못했어요. 주소와 배포 설정(모든 사용자)을 확인해 주세요.', 'bad'); return false; }
     };
-    $('#sTest', body).addEventListener('click', test);
+    // 마지막 동기화 오류 한 줄(1.25.2): 전체 실패가 있으면 그것, 없으면 부가 단계 경고
+    const lastErr = $('#sLastErr', body);
+    const paintLastErr = () => {
+      const x = syncError ? (syncFail && syncFail.code === syncError ? syncFail : null) : syncWarn;
+      lastErr.hidden = !x;
+      if (x) lastErr.textContent = `마지막 오류: ${[SYNC_STEPS[x.step] || '', errShow(x.code)].filter(Boolean).join(' ')}, ${tstr(new Date(x.at))}`;
+    };
+    paintLastErr();
+    // '연결 확인' 버튼(1.25.2): 입력란이 저장된 주소와 코드와 같으면 ping 뒤 sync까지 해서 결과를 보임. 다르면 ping만
+    $('#sTest', body).addEventListener('click', async () => {
+      const same = url.value.trim() === (cfg.apiUrl || '') && code.value.trim() === (cfg.code || '');
+      const ok = await test();
+      if (!ok || !same || !connected()) return;
+      showMsg('확인하는 중이에요.');
+      for (let i = 0; syncing && i < 600; i++) await new Promise((r) => setTimeout(r, 100));   // 돌고 있는 sync가 끝날 때까지(최대 60초)
+      await sync();
+      if (syncError) showMsg(`연결은 됐지만 기록을 주고받다 막혔어요. (오류: ${errShow(syncError)})`, 'bad');
+      else if (syncWarn) {
+        const nm = SYNC_STEPS[syncWarn.step] || syncWarn.step;
+        showMsg(`연결됐어요. 다만 ${nm}${eulReul(nm)} 시트에 올리지 못해 다음에 다시 해요. (오류: ${errShow(syncWarn.code)})`);
+      } else showMsg('연결됐어요.', 'ok');
+      paintLastErr();
+    });
     body._test = test;
 
     const pushBox = $('#sPushBox', body);
@@ -7656,7 +7716,7 @@ function boot() {
   di.addEventListener('change', () => { if (/^\d{4}-\d{2}-\d{2}$/.test(di.value)) setView(di.value); });
   $('#settingsBtn').addEventListener('click', () => openSettings(false));
   $('#syncPill').addEventListener('click', () => {
-    if (PREVIEW || !connected() || syncError === 'bad_code' || (syncError && syncError !== 'offline' && syncError !== 'network')) { openSettings(false); return; }
+    if (PREVIEW || !connected() || syncError === 'bad_code' || (syncError && syncError !== 'offline' && syncError !== 'network' && !syncError.startsWith('app_'))) { openSettings(false); return; }
     sync();
   });
 
