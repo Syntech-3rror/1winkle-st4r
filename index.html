@@ -486,6 +486,9 @@ span.chip{display:inline-flex;align-items:center}
 .rep-side p{margin:0 0 10px;font-size:14px;line-height:1.45;color:var(--muted)}
 .rep-mid{height:36px;padding:0 14px;border-radius:18px;background:var(--surface-2);font-size:14px;white-space:nowrap}
 .rep-mid:disabled{opacity:.4}
+.rep-tools{display:flex;flex-wrap:wrap;gap:8px}
+.rep-zoom{width:36px;height:36px;border-radius:18px;background:var(--surface-2);font-size:18px;line-height:1;display:grid;place-items:center;padding:0}
+.rep-zoom:disabled{opacity:.4}
 .evday-empty{margin:6px 2px 4px;padding:14px;border-radius:14px;background:var(--surface-2);color:var(--muted);font-size:15px;text-align:center}
 .cal-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin:8px 0 2px;font-size:13px;color:var(--muted)}
 .cal-legend span{display:inline-flex;align-items:center;gap:5px}
@@ -918,7 +921,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.27.0';
+const VERSION = '1.28.0';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -1410,6 +1413,23 @@ async function sync() {
       photoRepPosOn = 'yes';
       if (Object.keys(calPosOutbox).length) syncAgain = true;
     } else calPos = {};
+    // 사진 확대(1.28.0): 위치를 아는 연결 코드인데 확대를 모르면(sync에 photoZoom 없음, 배포 버전 15) 확대는 이 폰 calZoom에만
+    if (photoRepPosOn !== 'yes' || res.photoZoom !== true) photoZoomOn = 'no';
+    else if (photoZoomOn !== 'yes') {
+      // 막 새 버전이 됨: 목록을 한 번 다시 받고, 이 폰에만 있던 확대를 올림
+      // (그 사진이 아직 있고, 시트에 그 사진 확대가 없고, 시트 위치가 이 폰에서 맞춘 위치와 같을 때만). 올릴 것을 대기에 옮기고 이 폰 값은 비움
+      if (!listFresh) {
+        const r2 = await api('photos');
+        if (Array.isArray(r2.photos)) { setPhotos(r2.photos.map(normPhoto).filter((x) => x.id)); photosVer = r2.photosVer; listFresh = true; }
+      }
+      Object.keys(calZoom).forEach((id) => {
+        const p = photos.find((x) => x.id === id), v = cleanPos(calZoom[id]);
+        if (p && v && !hasOwn(calPosOutbox, id) && posXY(p.repPos)[2] === 100 && sameXY(v, p.repPos)) calPosOutbox[id] = v;
+      });
+      calZoom = {};
+      photoZoomOn = 'yes';
+      if (Object.keys(calPosOutbox).length) syncAgain = true;
+    } else calZoom = {};
     saveCalRep();
     savePhotos();
     const hadRepeat = eventRepeat === 'yes';
@@ -4780,6 +4800,7 @@ function openDaySheet(d, backCal, reuse) {
     // 연결 코드가 대표 사진을 모르면(1.24.0까지) 이 폰에만 있다고 알려 줌
     if (photoRepOn === 'no') ph.appendChild(h('p', { class:'rep-note' }, '연결 코드를 새 버전으로 바꾸면 대표 사진이 가족과 같이 보여요. 지금은 이 폰에만 있어요.'));
     else if (cur && photoRepPosOn === 'no') ph.appendChild(h('p', { class:'rep-note' }, '연결 코드를 새 버전으로 바꾸면 사진 위치도 가족과 같이 보여요. 지금은 이 폰에만 있어요.'));   // 배포 버전 14(1.25.0)는 위치를 모름
+    else if (cur && photoZoomOn === 'no') ph.appendChild(h('p', { class:'rep-note' }, '연결 코드를 새 버전으로 바꾸면 확대도 가족과 같이 보여요. 지금은 이 폰에만 있어요.'));   // 배포 버전 15(1.26.0)는 확대를 모름
     if (cur) {
       const del = h('button', { class:'chip', type:'button' }, '대표 사진 빼기');
       del.addEventListener('click', () => {
@@ -4803,8 +4824,26 @@ function openDaySheet(d, backCal, reuse) {
   if (underSheet && underSheet.box._repaint) underSheet.box._repaint();   // 그날 일정을 고치고 돌아오면 뒤 달력도 새로
 }
 
+/* 확대한 대표 사진 칸(1.28.0): 칸마다 크기를 재서 미리보기와 같은 계산(zoomSize)으로 background-size. 썸네일 비율을 아직 모르면 읽은 뒤 다시 */
+function zoomCells(root) {
+  root.querySelectorAll('.cal-day.ph[data-z]').forEach((c) => {
+    const p = photos.find((x) => x.id === c.dataset.pid), z = Number(c.dataset.z), w = c.offsetWidth, hh = c.offsetHeight;
+    const set = () => { const v = zoomSize(z, photoAR(p), w > 0 && hh > 0 ? w / hh : innerWidth / 7 / 88); if (v) c.style.backgroundSize = v; };   // 못 재면(숨은 창) 보통 칸 크기
+    set();
+    if (!p || phAR.has(p.id)) return;
+    photoSrc('t', p).then((u) => {   // 썸네일 비율을 읽어 다시(사진 정보의 크기와 다를 때를 대비)
+      if (!u) return;
+      const im = new Image();
+      im.onload = () => { if (im.naturalWidth && im.naturalHeight) phAR.set(p.id, im.naturalWidth / im.naturalHeight); set(); };
+      im.src = u;
+    });
+  });
+}
+
 /* 대표 위치(1.26.0): 그날 창의 달력 칸 모양 미리보기. 칸과 같은 가로세로 비율(아래 달력 칸을 재서, 없으면 창 너비의 7분의 1과 88px),
-   끌면(pointer) 사진이 따라 움직이고 사진 끝 밖으로는 안 나감(background-position 0~100%). 손을 떼면 저장하고 아래 달력도 다시 그림. '가운데로'는 처음 자리 */
+   끌면(pointer) 사진이 따라 움직이고 사진 끝 밖으로는 안 나감(background-position 0~100%). 손을 떼면 저장하고 아래 달력도 다시 그림.
+   확대(1.28.0): 두 손가락으로 벌리거나 오므리면 100~400% 확대(손가락 사이 지점이 그 자리에 머묾), '－' '＋'는 틀 가운데 기준으로 25%씩.
+   확대하면 가로세로 모두 넘치니 양쪽으로 옮길 수 있고 사진 끝 밖으로는 안 나감. '처음대로'는 가운데, 확대 100 */
 function repPosBox(d, rep) {
   const box = h('div', { class:'rep-pos' });
   const cell = document.querySelector('.sheet .cal-grid .cal-day');   // 그날 창을 처음 그릴 때는 달력이 아직 아래로 안 내려감
@@ -4816,63 +4855,114 @@ function repPosBox(d, rep) {
   frame.style.width = `${FW}px`; frame.style.height = `${FH}px`;
   const side = h('div', { class:'rep-side' });
   side.appendChild(h('p', {}, '드래그해서 달력에 보일 부분을 옮겨요'));
-  const mid = h('button', { class:'rep-mid', type:'button' }, '가운데로');
-  side.appendChild(mid);
+  const tools = h('div', { class:'rep-tools' });
+  const zout = h('button', { class:'rep-zoom', type:'button', 'aria-label':'작게' }, '－');
+  const zin = h('button', { class:'rep-zoom', type:'button', 'aria-label':'크게' }, '＋');
+  const mid = h('button', { class:'rep-mid', type:'button' }, '처음대로');
+  tools.append(zout, zin, mid);
+  side.appendChild(tools);
   box.append(frame, side);
-  let pos = calPosOf(d, rep), [fx, fy] = posXY(pos), nat = null, drag = null;
-  const paint = () => { frame.style.backgroundPosition = `${fx}% ${fy}%`; mid.disabled = !cleanPos(`${Math.round(fx)},${Math.round(fy)}`); };
+  let pos = calPosOf(d, rep), [fx, fy, fz] = posXY(pos), nat = null, g = null;
+  const pts = new Map();   // 틀 위에 닿은 손가락(pointer id -> 화면 좌표)
+  const ar = () => photoAR(rep);   // 썸네일 비율(읽기 전에는 사진 정보의 크기)
+  const cur = () => cleanPos(`${Math.round(fx)},${Math.round(fy)},${Math.round(fz)}`);
+  const paint = () => {
+    frame.style.backgroundPosition = `${fx}% ${fy}%`;
+    frame.style.backgroundSize = zoomSize(fz, ar(), FW / FH);
+    mid.disabled = !cur(); zout.disabled = fz <= 100; zin.disabled = fz >= 400;
+  };
   paint();
   const setSrc = (u) => {
     if (!u) return;
     frame.style.backgroundImage = `url('${u}')`;
     const im = new Image();
-    im.onload = () => { nat = { w:im.naturalWidth, h:im.naturalHeight }; };
+    im.onload = () => { nat = { w:im.naturalWidth, h:im.naturalHeight }; if (nat.w && nat.h) phAR.set(rep.id, nat.w / nat.h); paint(); };
     im.src = u;
   };
   const u0 = purl.get(`t/${rep.id}`);
   if (u0) setSrc(u0); else photoSrc('t', rep).then(setSrc);
-  // 사진이 틀보다 넘치는 길이(px). 넘치지 않는 쪽은 0이라 그쪽으로는 안 움직임
-  const over = () => {
-    const w = frame.clientWidth, hh = frame.clientHeight, n = nat || (rep.w && rep.h ? { w:rep.w, h:rep.h } : null);   // 썸네일을 아직 못 읽었으면 사진 정보의 크기
-    if (!n || !n.w || !n.h || !w || !hh) return [0, 0];
-    const k = Math.max(w / n.w, hh / n.h);
-    return [n.w * k - w, n.h * k - hh];
+  // 확대 z에서 사진이 보이는 크기(px): cover 크기 x z(zoomSize와 같은 계산). 사진 크기를 모르면 null
+  const disp = (z) => {
+    const a = ar(), w = frame.clientWidth || FW, hh = frame.clientHeight || FH;
+    if (!a) return null;
+    return a >= w / hh ? [hh * z / 100 * a, hh * z / 100] : [w * z / 100, w * z / 100 / a];
   };
-  const clamp = (v) => Math.min(100, Math.max(0, v));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  // 틀 안 점 c(px)에 보이는 사진 지점(0~1)을 그대로 두고 확대를 z로, 그 지점을 틀 안 점 c2로 옮김. 넘치지 않는 쪽은 위치를 그대로 둠
+  const anchor = (c) => {
+    const s = disp(fz), w = frame.clientWidth || FW, hh = frame.clientHeight || FH;
+    if (!s) return null;
+    return [0, 1].map((k) => { const W = k ? hh : w, o = (W - s[k]) * (k ? fy : fx) / 100; return (c[k] - o) / s[k]; });
+  };
+  const place = (u, z, c2) => {
+    const s = disp(z), w = frame.clientWidth || FW, hh = frame.clientHeight || FH;
+    fz = z;
+    if (!s || !u) return;
+    [0, 1].forEach((k) => {
+      const W = k ? hh : w;
+      if (s[k] - W < 0.5) return;
+      const v = clamp((c2[k] - u[k] * s[k]) / (W - s[k]) * 100, 0, 100);
+      if (k) fy = v; else fx = v;
+    });
+  };
   const save = () => {
-    pos = cleanPos(`${Math.round(fx)},${Math.round(fy)}`);
-    [fx, fy] = posXY(pos); paint();
+    pos = cur();
+    [fx, fy, fz] = posXY(pos); paint();
     const now = calPhotoOf(d);
     if (!now || now.id !== rep.id) return;   // 그사이 대표가 바뀌었으면 안 씀
     setCalPos(d, rep, pos);
     if (underSheet && underSheet.box._repaint) underSheet.box._repaint();
   };
+  // 손가락 수가 바뀔 때마다 기준을 새로 잡음: 한 손가락은 그 손가락 아래 지점, 두 손가락은 두 손가락 가운데 지점과 사이 거리
+  const local = () => {
+    const r = frame.getBoundingClientRect(), list = [...pts.values()];
+    const c = [list.reduce((a, p) => a + p[0], 0) / list.length - r.left, list.reduce((a, p) => a + p[1], 0) / list.length - r.top];
+    const dist = list.length > 1 ? Math.hypot(list[0][0] - list[1][0], list[0][1] - list[1][1]) : 0;
+    return { c, dist };
+  };
+  const rebase = () => {
+    if (!pts.size) return;
+    const { c, dist } = local();
+    g = { c0:c, u:anchor(c), z0:fz, d0:dist, moved:g ? g.moved : false };
+  };
   frame.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (pts.size >= 2) return;
     e.preventDefault();
-    drag = { id:e.pointerId, sx:e.clientX, sy:e.clientY, x:fx, y:fy, o:over(), moved:false };
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
     try { frame.setPointerCapture(e.pointerId); } catch (err) { /* 그대로 */ }
     frame.classList.add('drag');
+    rebase();
   });
   frame.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
-    if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-    // 사진을 오른쪽으로 끌면 왼쪽 부분이 보임(위치 %가 줄어듦)
-    if (drag.o[0] > 0.5) fx = clamp(drag.x - dx / drag.o[0] * 100);
-    if (drag.o[1] > 0.5) fy = clamp(drag.y - dy / drag.o[1] * 100);
+    if (!g || !pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    const { c, dist } = local();
+    const z = g.d0 > 0 && dist > 0 ? clamp(g.z0 * dist / g.d0, 100, 400) : g.z0;
+    if (Math.abs(c[0] - g.c0[0]) + Math.abs(c[1] - g.c0[1]) > 2 || Math.abs(z - g.z0) > 0.5) g.moved = true;
+    place(g.u, z, c);   // 사진을 오른쪽으로 끌면 왼쪽 부분이 보임(위치 %가 줄어듦)
     paint();
   });
   const end = (e) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    const moved = drag.moved;
-    drag = null; frame.classList.remove('drag');
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pts.size) { rebase(); return; }   // 한 손가락이 남으면 그 손가락으로 이어서 끎
+    const moved = g && g.moved;
+    g = null; frame.classList.remove('drag');
     if (moved) save();
   };
   frame.addEventListener('pointerup', end);
   frame.addEventListener('pointercancel', end);
   frame.addEventListener('lostpointercapture', end);
-  mid.addEventListener('click', () => { fx = 50; fy = 50; save(); });
+  // '－' '＋': 틀 가운데에 보이는 지점을 그대로 두고 25% 단위로
+  const zoomTo = (z) => {
+    const w = frame.clientWidth || FW, hh = frame.clientHeight || FH, c = [w / 2, hh / 2];
+    place(anchor(c), clamp(z, 100, 400), c);
+    save();
+  };
+  zin.addEventListener('click', () => zoomTo((Math.floor(Math.round(fz) / 25) + 1) * 25));
+  zout.addEventListener('click', () => zoomTo((Math.ceil(Math.round(fz) / 25) - 1) * 25));
+  mid.addEventListener('click', () => { fx = 50; fy = 50; fz = 100; save(); });
   return box;
 }
 
@@ -4980,8 +5070,9 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
       const u = rep ? purl.get(`t/${rep.id}`) : '';   // 이미 받아 둔 썸네일은 바로, 아니면 그린 뒤 캐시나 photoThumbs로
       if (rep && !u) phLoad.push([d, rep]);
       const pos = rep ? calPosOf(d, rep) : '';   // 대표 위치(1.26.0): 칸에 보일 부분
+      const z = posXY(pos)[2];   // 확대(1.28.0): 칸 크기를 잰 뒤 background-size를 정함(아래 zoomCells)
       const st = [u ? `background-image:url('${u}')` : '', pos ? `background-position:${posCss(pos)}` : ''].filter(Boolean).join(';');
-      grid += `<button class="${cls}" type="button" data-d="${d}" aria-label="${esc(label)}" aria-pressed="${d === sel}"${st ? ` style="${st}"` : ''}><span class="n">${parseD(d).getDate()}</span><span class="cal-chips">${chips(day)}</span></button>`;
+      grid += `<button class="${cls}" type="button" data-d="${d}" aria-label="${esc(label)}" aria-pressed="${d === sel}"${z > 100 ? ` data-z="${z}" data-pid="${esc(rep.id)}"` : ''}${st ? ` style="${st}"` : ''}><span class="n">${parseD(d).getDate()}</span><span class="cal-chips">${chips(day)}</span></button>`;
     }
     const groups = new Map([[sel, []]]);
     const endD = addDays(sel, 59);
@@ -5003,10 +5094,23 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
       <p class="cal-legend">${EV_WHO.map((w) => `<span>${whoDot(w)}${esc(whoName(w))}</span>`).join('')}${phOn && photos.length ? '<span><i class="cal-pho-key"></i>사진 있는 날</span>' : ''}</p>
       ${list}`;
     paintHead();
-    phLoad.forEach(([d, p]) => photoSrc('t', p).then((src) => {
+    zoomCells(body);
+    const shown = mon;
+    const jobs = phLoad.map(([d, p]) => photoSrc('t', p, d.slice(0, 7) === shown ? 0 : 1).then((src) => {   // 보는 달 칸 먼저(1.28.0)
       const now = calPhotoOf(d), c = src && now && now.id === p.id && body.querySelector(`.cal-day.ph[data-d="${d}"]`);   // 그사이 대표를 바꿨으면 안 씀
       if (c) c.style.backgroundImage = `url('${src}')`;
     }));
+    // 앞뒤 달 대표 썸네일은 이 달 것을 다 받은 뒤 미리 받아 둠(1.28.0, 넘기면 바로 보이게). 이미 받아 둔 건 건너뜀
+    if (phOn) Promise.all(jobs).then(() => {
+      if (mon !== shown || mode === 'meal') return;
+      [-1, 1].forEach((k) => {
+        const f = new Date(y, m - 1 + k, 1), last = new Date(y, m + k, 0).getDate();
+        for (let i = 0; i < last; i++) {
+          const d = addDays(dstr(f), i), rep = calPhotoOf(d);
+          if (rep && !purl.has(`t/${rep.id}`)) photoSrc('t', rep, 3);
+        }
+      });
+    });
   };
   // 달 넘기기: 버튼과 스와이프가 같이 씀. 넘어갈 때 0.2초 옆으로 밀리는 효과
   let slide = '';
@@ -6526,10 +6630,15 @@ const posById = (o) => {
 let calPos = posById(plainObj(PREVIEW ? null : store.get('calPos', {})));
 let calPosOutbox = posById(plainObj(PREVIEW ? null : store.get('calPosOutbox', {})));
 let photoRepPosOn = PREVIEW ? 'yes' : store.get('photoRepPosOn', '');   // 'yes' 연결 코드가 앎, 'no' 모름, '' 아직 모름
+// 사진 확대(1.28.0): 위치 값 뒤에 확대 퍼센트('가로,세로,확대', 100~400, 100이면 안 붙임). 연결 코드가 확대를 모르면(photoZoomOn 'no', 배포 버전 15)
+// 위치(가로,세로)만 시트에 보내고 확대까지 든 값은 이 폰 calZoom {사진 id: pos}에만. 시트의 가로,세로가 그 값과 같을 때만 이 폰 확대를 보여 줌
+let calZoom = plainObj(PREVIEW ? null : store.get('calZoom', {}));
+let photoZoomOn = PREVIEW ? 'yes' : store.get('photoZoomOn', '');   // 'yes' 연결 코드가 앎, 'no' 모름, '' 아직 모름
 const saveCalRep = () => {
   if (PREVIEW) return;
   store.set('calPhotos', calPhotos); store.set('calRepOutbox', calRepOutbox); store.set('photoRepOn', photoRepOn);
   store.set('calPos', calPos); store.set('calPosOutbox', calPosOutbox); store.set('photoRepPosOn', photoRepPosOn);
+  store.set('calZoom', calZoom); store.set('photoZoomOn', photoZoomOn);
 };
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 // 그날 사진 중 그 id. 지웠거나 다른 날로 옮긴 사진이면 없음
@@ -6545,21 +6654,34 @@ const calPhotoOf = (d) => {
   }
   return photoAt(d, calPhotos[d]);
 };
-// 위치 값 '가로,세로'를 다듬음(연결 코드의 cleanRepPos_와 같은 규칙): 0~100 정수, 가운데(50,50)나 틀린 값은 ''
+// 위치 값 '가로,세로'와 '가로,세로,확대'(1.28.0)를 다듬음(연결 코드의 cleanRepPos_와 같은 규칙): 가로세로 0~100 정수, 확대 100~400 정수(100이면 안 붙임),
+// 가운데(50,50)이면서 확대 100이거나 틀린 값은 ''
 const cleanPos = (v) => {
-  const m = String(v === null || v === undefined ? '' : v).trim().match(/^(\d{1,3})\s*,\s*(\d{1,3})$/);
+  const m = String(v === null || v === undefined ? '' : v).trim().match(/^(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(\d{1,3}))?$/);
   if (!m) return '';
   const x = Math.min(100, Number(m[1])), y = Math.min(100, Number(m[2]));
+  const z = m[3] === undefined ? 100 : Math.min(400, Math.max(100, Number(m[3])));
+  if (z !== 100) return `${x},${y},${z}`;
   return x === 50 && y === 50 ? '' : `${x},${y}`;
 };
-const posXY = (pos) => { const m = /^(\d+),(\d+)$/.exec(pos || ''); return m ? [Number(m[1]), Number(m[2])] : [50, 50]; };
+const posXY = (pos) => { const m = /^(\d+),(\d+)(?:,(\d+))?$/.exec(pos || ''); return m ? [Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : 100] : [50, 50, 100]; };   // [가로, 세로, 확대]
 const posCss = (pos) => { const [x, y] = posXY(pos); return `${x}% ${y}%`; };
+const posNoZoom = (pos) => { const [x, y] = posXY(pos); return cleanPos(`${x},${y}`); };   // 확대를 뺀 위치(확대를 모르는 연결 코드에 보낼 값)
+const sameXY = (a, b) => { const p = posXY(a), q = posXY(b); return p[0] === q[0] && p[1] === q[1]; };
+// 확대한 사진이 틀(달력 칸, 미리보기)에 보이는 크기: cover 크기 x 확대. ar은 사진 가로/세로, cr은 틀 가로/세로
+// 사진이 틀보다 납작하면(ar >= cr) 높이에 맞춰 cover이니 높이를 확대%로, 아니면 너비를 확대%로(background-size % 는 틀 크기 기준이라 틀 크기가 바뀌어도 맞음)
+const zoomSize = (z, ar, cr) => (z > 100 && ar > 0 && cr > 0 ? (ar >= cr ? `auto ${z}%` : `${z}% auto`) : '');
+const photoAR = (p) => (p && phAR.get(p.id)) || (p && p.w > 0 && p.h > 0 ? p.w / p.h : 0);   // 받아 둔 썸네일 비율이 먼저(실제로 그리는 그림), 없으면 사진 정보의 크기
+const phAR = new Map();   // 썸네일에서 읽은 가로/세로(사진 id)
 // 그 사진(p)의 위치: 못 보낸 위치 > (연결 코드가 모르거나 아직 모를 때) 이 폰 값 > 시트 값. d는 안 씀(위치는 사진마다)
 const calPosOf = (d, p) => {
   if (!p) return '';
   if (hasOwn(calPosOutbox, p.id)) return cleanPos(calPosOutbox[p.id]);
   if (photoRepPosOn !== 'yes' && hasOwn(calPos, p.id)) return cleanPos(calPos[p.id]);
-  return cleanPos(p.repPos);
+  const s = cleanPos(p.repPos);
+  // 확대를 모르는 연결 코드(1.28.0): 시트 위치가 이 폰에서 맞춘 위치와 같으면 이 폰 확대까지(가족이 그사이 옮겼으면 시트 것)
+  if (photoZoomOn !== 'yes' && hasOwn(calZoom, p.id)) { const v = cleanPos(calZoom[p.id]); if (v && sameXY(v, s)) return v; }
+  return s;
 };
 // 대표 고르기(id)와 빼기(''): 화면은 바로 바뀌고, 시트에는 다음 sync에. 위치는 사진마다라 건드리지 않음(고른 사진에 저장된 위치가 바로 보임)
 function setCalRep(d, id) {
@@ -6590,12 +6712,17 @@ async function sendCalReps() {
   }
 }
 // 못 보낸 사진 위치를 시트로(사진마다 photoPos 한 번). 사진이 지워졌으면(bad_id) 버림. unknown_action과 연결 오류는 부른 쪽으로
+// 확대(1.28.0): 연결 코드가 확대를 안다고 알 때만(photoZoomOn 'yes') 확대까지 보냄. 아니면 위치만 보내고 확대까지 든 값은 이 폰 calZoom에
+// (버전 15는 '가로,세로,확대'를 알아보지 못해 위치까지 가운데로 지워서). 'yes'인데 돌려받은 값이 다르면(버전 15로 되돌림) 위치만 다시 보냄
 async function sendCalPos() {
   for (const id of Object.keys(calPosOutbox)) {
-    const pos = cleanPos(calPosOutbox[id]);
+    const pos = cleanPos(calPosOutbox[id]), xy = posNoZoom(pos);
     try {
-      await api('photoPos', { id, pos });
-      photos.forEach((p) => { if (p.id === id) p.repPos = pos; });   // 새 사진 목록을 받기 전에도 화면이 맞게
+      let sent = photoZoomOn === 'yes' ? pos : xy;
+      const r = await api('photoPos', { id, pos:sent });
+      if (sent !== xy && (!r || r.pos !== sent)) { photoZoomOn = 'no'; sent = xy; await api('photoPos', { id, pos:xy }); }
+      if (sent !== pos) calZoom[id] = pos; else delete calZoom[id];
+      photos.forEach((p) => { if (p.id === id) p.repPos = sent; });   // 새 사진 목록을 받기 전에도 화면이 맞게
     } catch (e) {
       if (e.code !== 'bad_id') throw e;
     }
@@ -6607,12 +6734,19 @@ async function sendCalPos() {
 function calPosToLocal() {
   Object.keys(calPosOutbox).forEach((id) => { calPos[id] = cleanPos(calPosOutbox[id]); });
   calPosOutbox = {};
+  // 확대만 이 폰에 있던 값(1.28.0)은 시트 위치와 같으면 그 값 그대로 이 폰 값으로
+  Object.keys(calZoom).forEach((id) => {
+    const p = photos.find((x) => x.id === id), v = cleanPos(calZoom[id]);
+    if (p && v && !hasOwn(calPos, id) && sameXY(v, p.repPos)) calPos[id] = v;
+  });
+  calZoom = {};
 }
 function calPhotoPrune() {   // 사진 목록이 바뀔 때 없는 사진을 가리키는 이 폰 값은 지움(위치는 지운 사진만)
   let changed = false;
   Object.keys(calPhotos).forEach((d) => { if (!photoAt(d, calPhotos[d])) { delete calPhotos[d]; changed = true; } });
   Object.keys(calPos).forEach((id) => { if (!photos.some((p) => p.id === id)) { delete calPos[id]; changed = true; } });
-  if (changed && !PREVIEW) { store.set('calPhotos', calPhotos); store.set('calPos', calPos); }
+  Object.keys(calZoom).forEach((id) => { if (!photos.some((p) => p.id === id)) { delete calZoom[id]; changed = true; } });
+  if (changed && !PREVIEW) { store.set('calPhotos', calPhotos); store.set('calPos', calPos); store.set('calZoom', calZoom); }
 }
 const savePhotos = () => {
   if (PREVIEW) return;
@@ -6628,7 +6762,7 @@ function normPhoto(p) {
     w:Number(p.w) || 0, h:Number(p.h) || 0, size:Number(p.size) || 0,
     orig:String(p.orig || ''), view:String(p.view || ''), thumb:String(p.thumb || ''),
     createdAt:String(p.createdAt || ''), updatedAt:String(p.updatedAt || ''), rep:p.rep === true,   // rep: 시트 N열 '대표'(1.25.0)
-    repPos:cleanPos(p.repPos),   // repPos: 시트 O열 '사진 위치'(사진마다, 1.26.0)
+    repPos:cleanPos(p.repPos),   // repPos: 시트 O열 '사진 위치'(사진마다, 1.26.0, 1.28.0부터 확대도)
   };
 }
 function setPhotos(list) {
@@ -6707,9 +6841,22 @@ function photoErrText(code) {
     too_big:'사진이 너무 커요.', bad_code:'가족 코드를 확인해 주세요.' })[code] || '잠시 뒤에 다시 해 주세요.';
 }
 
-// 썸네일은 여러 장씩 묶어서 받음
-const thumbQ = new Map();
+// 썸네일은 여러 장씩 묶어서 받음. 1.28.0: 연결 코드가 한 묶음을 한꺼번에 받게 바뀌어 묶음 12장, 동시 3묶음.
+// 차례는 thumbPri가 작은 것 먼저(달력: 보는 달 0, 앞뒤 달이 섞인 칸 1, 앞뒤 달 미리 받기 3. 사진 타일: 화면에 보이면 0, 아니면 2. 그 밖 1).
+// 미리 받기(3 이상)만 남았으면 다른 묶음이 없을 때 한 묶음씩
+const THUMB_BATCH = 12, THUMB_PAR = 3;
+const thumbQ = new Map(), thumbPri = new Map();   // thumbPri: id -> [차례 숫자 또는 차례를 돌려주는 함수]
 let thumbTimer = 0, thumbBusy = 0;
+function thumbWant(id, pri) {
+  if (!thumbPri.has(id)) thumbPri.set(id, []);
+  const ps = thumbPri.get(id);
+  if (ps.length < 8 && !ps.includes(pri)) ps.push(pri);
+}
+function thumbRank(id) {
+  let best = Infinity;
+  (thumbPri.get(id) || []).forEach((p) => { let v = 1; try { v = typeof p === 'function' ? p() : p; } catch (e) {} if (v < best) best = v; });
+  return best === Infinity ? 1 : best;
+}
 function fetchThumb(id) {
   return new Promise((resolve) => {
     if (!thumbQ.has(id)) thumbQ.set(id, []);
@@ -6720,9 +6867,11 @@ function fetchThumb(id) {
 }
 async function flushThumbs() {
   if (!thumbQ.size) return;
-  if (thumbBusy >= 2) { clearTimeout(thumbTimer); thumbTimer = setTimeout(flushThumbs, 150); return; }
-  const ids = Array.from(thumbQ.keys()).slice(0, 24);
-  const waits = ids.map((id) => { const w = thumbQ.get(id); thumbQ.delete(id); return [id, w]; });
+  if (thumbBusy >= THUMB_PAR) { clearTimeout(thumbTimer); thumbTimer = setTimeout(flushThumbs, 150); return; }
+  const order = Array.from(thumbQ.keys()).map((id, i) => [id, thumbRank(id), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2]);
+  if (order[0][1] >= 3 && thumbBusy > 0) { clearTimeout(thumbTimer); thumbTimer = setTimeout(flushThumbs, 150); return; }
+  const ids = order.slice(0, THUMB_BATCH).map((o) => o[0]);
+  const waits = ids.map((id) => { const w = thumbQ.get(id); thumbQ.delete(id); thumbPri.delete(id); return [id, w]; });
   thumbBusy++;
   if (thumbQ.size) { clearTimeout(thumbTimer); thumbTimer = setTimeout(flushThumbs, 0); }
   let got = {};
@@ -6744,12 +6893,14 @@ async function fetchView(id) {
     return blob;
   } catch (e) { return null; }
 }
-function photoSrc(kind, p) {
+function photoSrc(kind, p, pri) {   // pri: 썸네일 받는 차례(위 thumbPri, 없으면 1)
   const k = `${kind}/${p.id}`;
   if (purl.has(k)) return Promise.resolve(purl.get(k));
+  if (kind === 't') thumbWant(p.id, pri === undefined ? 1 : pri);   // 이미 받는 중이어도 더 급한 차례면 반영
   if (pjobs.has(k)) return pjobs.get(k);
   const job = (async () => {
     let blob = await pget(k);
+    if (blob && kind === 't') thumbPri.delete(p.id);   // 폰에 있으면 네트워크 없이
     if (!blob) blob = kind === 't' ? await fetchThumb(p.id) : await fetchView(p.id);
     if (!blob) return null;
     const u = URL.createObjectURL(blob);
@@ -6757,7 +6908,8 @@ function photoSrc(kind, p) {
     return u;
   })();
   pjobs.set(k, job);
-  job.then(() => pjobs.delete(k), () => pjobs.delete(k));
+  const done = () => { pjobs.delete(k); if (kind === 't' && !thumbQ.has(p.id)) thumbPri.delete(p.id); };
+  job.then(done, done);
   return job;
 }
 
@@ -7408,7 +7560,8 @@ function photoTile(p, onOpen, io) {
   const img = h('img', { alt:'', decoding:'async' });
   img.addEventListener('load', () => img.classList.add('ok'));
   b.appendChild(img);
-  b._load = () => photoSrc('t', p).then((u) => { if (u) img.src = u; });
+  const pri = () => { const r = b.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.height > 0 ? 0 : 2; };   // 화면에 보이는 타일 먼저(1.28.0)
+  b._load = () => photoSrc('t', p, pri).then((u) => { if (u) img.src = u; });
   if (io) io.observe(b); else b._load();
   b.addEventListener('click', onOpen);
   return b;
