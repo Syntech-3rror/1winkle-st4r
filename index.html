@@ -327,6 +327,22 @@ svg{display:block}
 .mrow-top > small.now{color:var(--food)}
 .mrow-top > small.bad{color:var(--danger)}
 .meal-prep-btn{margin-top:8px;font-size:14px;color:var(--food)}
+.meal-guide{margin:8px 0 0;font-size:13px;color:var(--muted);line-height:1.4}
+/* 월령별 권장량 박스(1.27.0) */
+.wg-box{margin-top:12px;padding:10px 12px;border-radius:14px;background:var(--surface-2);box-shadow:inset 3px 0 0 var(--food)}   /* 왼쪽 food 색 띠 */
+.wg-h{margin:0;font-size:15px;line-height:1.4;color:var(--ink)}   /* food 색 글자는 surface-2 위 화이트 대비가 4.3이라 띠로만 */
+.wg-lines{margin-top:6px;color:var(--ink)}
+.wg-tab{margin-top:8px}
+.wg-tab summary{min-height:32px;line-height:32px;font-size:14px;cursor:pointer;color:var(--muted)}
+.wg-table{width:100%;border-collapse:collapse;margin-top:4px;font-size:12px;line-height:1.3;table-layout:fixed}
+.wg-table th{padding:4px 2px;font-weight:400;color:var(--muted);text-align:right;border-bottom:1px solid var(--line)}
+.wg-table td{padding:5px 2px;text-align:right;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.wg-table th:first-child,.wg-table td:first-child{text-align:left;width:23%}
+.wg-table .tx{text-align:left;padding-left:6px;width:27%}
+.wg-table td b{display:block;font-weight:400}
+.wg-table td small{display:block;font-size:11px;color:var(--muted)}
+.wg-table tr.now td{background:var(--surface);color:var(--mc-first)}
+.wg-src{margin:8px 0 0;font-size:12px;color:var(--muted);line-height:1.4}
 .meal-prep-acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 2px 0}
 .meal-prep-acts .chip{height:44px}
 .prep-tab{margin-bottom:10px}
@@ -902,7 +918,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.26.0';
+const VERSION = '1.27.0';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -5671,6 +5687,36 @@ function stageLine() {
   return `생후 ${mo}개월, ${st}예요.${nx ? ` ${nx}` : ''}`;
 }
 const MEAL_CHECK = '먹는 만큼만 주고, 양은 영유아검진 때 소아과와 맞춰요';
+/* 월령별 권장량(1.27.0, 03 근거 20 삐뽀삐뽀119 이유식 요약). 참고로만 보여 줌.
+   기존 주차별 권장 g(mealAmt, STAGE_*)과 따로다. 단계는 만 개월로 guideStage()가 정함 */
+const WEAN_GUIDE = [
+  { stage:'초기', from:0, ages:'6개월', once:'30~80ml', like:'수프', meatShort:'10~20g', milkShort:'700~900ml', times:'1~3번',
+    lines:['이유식 한 번 30~80ml (수프 정도)', '죽 베이스죽 40g + 토핑 10~20g, 2~4가지', '고기 하루 10~20g, 매일', '이유식 1~3번. 수유 직후', '수유 하루 700~900ml'] },
+  { stage:'중기', from:7, ages:'7~8개월', once:'70~120ml', like:'부드러운 두부', meatShort:'20g', milkShort:'500~800ml', times:'2~3번, 간식 1번',
+    lines:['이유식 한 번 70~120ml (부드러운 두부 정도)', '죽 5배죽, 쌀 50~80g', '고기 하루 20g, 매일', '이유식 2~3번, 간식 1번. 수유와 따로', '수유 하루 500~800ml'] },
+  { stage:'후기', from:9, ages:'9~11개월', once:'120~150ml', like:'잘 익은 바나나', meatShort:'20~30g', milkShort:'500~700ml', times:'3번, 간식 2번',
+    lines:['이유식 한 번 120~150ml (잘 익은 바나나 정도)', '죽 3배죽, 쌀 80g', '고기 하루 20~30g, 매일', '이유식 3번, 간식 2번', '수유 하루 500~700ml, 최소 500ml'] },
+  { stage:'완료기', from:12, ages:'12~18개월', once:'120~180ml', like:'으깨지는 완자', meatShort:'30~40g', milkShort:'400~500ml', times:'3번, 간식 2번',
+    lines:['이유식 한 번 120~180ml (으깨지는 완자 정도)', '죽 2배죽, 쌀 90g, 진밥', '고기 하루 30~40g, 매일', '이유식 3번, 간식 2번', '수유 하루 400~500ml'] },
+];
+// 그날 월령의 단계. 생일이 없거나 태어나기 전이면 null. 만 6개월 전은 초기, 만 18개월 넘으면 완료기 그대로
+function guideStage(d) {
+  const mo = monthsAt(d);
+  if (mo == null || mo < 0) return null;
+  let i = 0;
+  WEAN_GUIDE.forEach((g, k) => { if (mo >= g.from) i = k; });
+  return { mo, i, g:WEAN_GUIDE[i] };
+}
+// 오늘 칸 한 줄: '월령 권장(중기): 한 번 70~120ml, 고기 20g, 수유 500~800ml'
+const guideLine = (gs) => `월령 권장(${gs.g.stage}): 한 번 ${gs.g.once}, 고기 ${gs.g.meatShort}, 수유 ${gs.g.milkShort}`;
+// 그날 창 박스. feedMl을 주면(오늘) 수유 줄 끝에 '(오늘 지금까지 Nml)'
+function guideBox(gs, feedMl, open) {
+  const ls = gs.g.lines.map((l, k) => (k === 4 && feedMl != null ? `${l} (오늘 지금까지 ${feedMl}ml)` : l));
+  const rows = WEAN_GUIDE.map((g, k) => `<tr${k === gs.i ? ' class="now"' : ''}><td><b>${g.stage}</b><small>${g.ages}</small></td><td>${g.once.replace('ml', '')}</td><td>${g.meatShort.replace('g', '')}</td><td>${g.milkShort.replace('ml', '')}</td><td class="tx">${g.times}</td></tr>`).join('');
+  return `<div class="wg-box"><p class="wg-h">만 ${gs.mo}개월 권장량 (${gs.g.stage})</p><ul class="lines wg-lines">${ls.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
+    <details class="wg-tab"${open ? ' open' : ''}><summary>단계별 표 보기</summary><table class="wg-table"><thead><tr><th>단계</th><th>한 번(ml)</th><th>고기(g)</th><th>수유(ml)</th><th class="tx">횟수</th></tr></thead><tbody>${rows}</tbody></table></details>
+    <p class="wg-src">삐뽀삐뽀119 이유식 요약 기준이에요. 아기마다 달라요</p></div>`;
+}
 const mealOldNote = () => (!connected() ? '' : mealSupport === 'no' ? '<p class="ev-note">연결 코드를 새 버전으로 바꾸면 식단이 가족과 같이 보여요. 지금은 이 폰에만 있어요.</p>'
   : foodLogOk === 'no' ? '<p class="ev-note">연결 코드를 새 버전으로 바꾸면 지난 이유식 기록까지 보고 식단을 맞춰요</p>' : '');
 const mealBadNote = (eng) => { const bad = eng.rows.filter((r) => r.result === '반응').map((r) => r.food); return bad.length ? `<p class="meal-bad">반응 있었던 재료: ${esc(Array.from(new Set(bad)).join(', '))}</p>` : ''; };
@@ -5954,18 +6000,14 @@ function renderMeal() {
     const m = p.meals[0];
     main = `<span class="meal-small">오늘 첫 끼</span><span class="meal-menu">${esc(mealMenu(m.foods, p.stage))}</span>
       <span class="meal-step">${esc(planStep(p, true))}</span>
-      <span class="meal-amt">${esc(a.text)}${a.note ? `<small>${esc(a.note)}</small>` : ''}</span>
       <span class="meal-parts">${esc(splitText(splitMeal(m.foods, mealTop(a, 0)[1], p.stage, p.k === 1 ? p.nf : '')))}<small>익힌 재료 무게예요</small></span>`;
   } else if (!p.done) {   // 첫 끼를 먹었고 끼가 남음(중기부터)
     const mi = p.recMeals.length, m = p.meals[mi], top = mealTop(a, mi);
     main = `<span class="meal-small">오늘 먹은 것: ${esc(ateText(eng.byDate.get(t)))}</span><span class="meal-menu">다음 끼: ${esc(mealMenu(m.foods, p.stage))}</span>
       <span class="meal-step">${esc(planStep(p))}</span>
-      <span class="meal-amt">권장 한 번 ${top[0] === top[1] ? `${top[0]}g쯤` : `${top[0]}~${top[1]}g`}${a.midNew && mi >= 1 ? ', 첫 끼의 절반쯤부터' : ''} (참고)</span>
       <span class="meal-parts">${esc(splitText(splitMeal(m.foods, top[1], p.stage, '')))}<small>익힌 재료 무게예요</small></span>`;
   } else {   // 오늘 끼를 다 먹음
-    const at = mealAmt(tm, eng);
-    main = `<span class="meal-small">오늘 먹은 것: ${esc(ateText(eng.byDate.get(t)))}</span><span class="meal-menu">내일: ${esc(mealMenu(pt.meals[0].foods, pt.stage))}${pt.nf ? `, ${esc(pt.nf)} ${pt.k}일째` : ''}</span>
-      <span class="meal-amt">${esc(at.text)}</span>`;
+    main = `<span class="meal-small">오늘 먹은 것: ${esc(ateText(eng.byDate.get(t)))}</span><span class="meal-menu">내일: ${esc(mealMenu(pt.meals[0].foods, pt.stage))}${pt.nf ? `, ${esc(pt.nf)} ${pt.k}일째` : ''}</span>`;
   }
   let extra = '';
   if (p.snack && !p.done) extra += `<p class="meal-snack">간식: ${esc(p.snack)}</p>`;
@@ -5984,6 +6026,8 @@ function renderMeal() {
       <div class="row"><button class="chip" type="button" data-act="react" data-f="${esc(ask.food)}">반응이었어요</button><button class="chip" type="button" data-act="notreact" data-f="${esc(ask.food)}" data-rid="${esc(ask.rec.id)}">아니에요</button></div>
       <small>반응이면 그 재료는 멈추고 소아과에 물어봐요</small></div>`;
   }
+  const gs = guideStage(t);   // 월령별 권장량 한 줄(1.27.0). 생일이 없으면 없음
+  if (gs) extra += `<p class="meal-guide">${esc(guideLine(gs))}</p>`;
   sec.innerHTML = `<div class="pics-head"><h2>이유식${a.N ? ` <small>${a.N}일째</small>` : ''}</h2><button class="link-btn" type="button" data-act="cal">식단표${icon('right')}</button></div>
     <div class="meal-card"><button class="meal-open" type="button" data-act="day">${main}</button>${extra}<button class="link-btn meal-prep-btn" type="button" data-act="prep">만드는 법, 주문할 양${icon('right')}</button></div>`;
 }
@@ -5993,8 +6037,12 @@ function openMealDay(d, backCal, reuse) {
   const again = () => openMealDay(d, backCal, true);
   const t = todayStr();
   const body = h('div', { class:'mealday' });
-  let howOpen = false;   // '만드는 법' 펼침(다시 그려도 그대로)
-  body.addEventListener('toggle', (e) => { if (e.target.classList && e.target.classList.contains('md-how')) howOpen = e.target.open; }, true);
+  let howOpen = false, tabOpen = false;   // '만드는 법', '단계별 표 보기' 펼침(다시 그려도 그대로)
+  body.addEventListener('toggle', (e) => {
+    if (!e.target.classList) return;
+    if (e.target.classList.contains('md-how')) howOpen = e.target.open;
+    if (e.target.classList.contains('wg-tab')) tabOpen = e.target.open;
+  }, true);
   const paint = () => {
     const eng = mealEngine(), a = mealAmt(d, eng);
     const p = d >= t ? eng.plans.get(d) : null, ps = eng.past(d);
@@ -6030,6 +6078,9 @@ function openMealDay(d, backCal, reuse) {
     else lines.push(eatenText(eatenOn(d)));
     const wl = weightLine(); if (wl) lines.push(wl);
     html += `<ul class="lines md-lines">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul><p class="md-small">${MEAL_CHECK}</p>`;
+    // 월령별 권장량 박스(1.27.0): 그날 월령 기준. 오늘이면 수유 줄에 오늘 수유 합(요약 카드와 같은 이 폰 기록, chartAgg)
+    const gs = guideStage(d);
+    if (gs) { const ag = d === t ? chartAgg(recordsOn(d)).agg[d] : null; html += guideBox(gs, d === t ? (ag ? ag.feedMl : 0) : null, tabOpen); }
     // 기록 목록: 이 폰에 있는 기록만 눌러서 고침. 없으면 foodLog 줄을 누를 수 없는 줄로
     const recs = eatenOn(d).list;
     if (recs.length) html += `<ul class="tl md-recs">${recs.map((r) => `<li><button class="item" type="button" data-rid="${esc(r.id)}" style="--c:var(--food)"><time><small>${ampm(r.time).ap}</small><span class="num">${ampm(r.time).hm}</span></time><span class="ico">${icon('bowl')}</span><span><span class="what">${describe(r).html}</span></span><span></span></button></li>`).join('')}</ul>`;
