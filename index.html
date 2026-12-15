@@ -494,7 +494,10 @@ span.chip{display:inline-flex;align-items:center}
 .cal-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin:8px 0 2px;font-size:13px;color:var(--muted)}
 .cal-legend span{display:inline-flex;align-items:center;gap:5px}
 /* 일정 칩 보이기/숨기기(1.29.0): 숨기면 칸의 칩과 범례의 사람 색 점을 감춤(대표 사진이 잘 보이게). 이 폰에만 기억(store calChips) */
-.cal-legend .cal-tog{height:28px;padding:0 12px;border-radius:14px;background:var(--surface-2);color:var(--ink);font-size:13px;white-space:nowrap}
+/* 달력 바로 아래 도구 줄(1.29.1): 왼쪽 일정 숨기기/보이기, 오른쪽 끝 사진 추가. 범례는 그 아래 줄 */
+.cal-tools{display:flex;align-items:center;gap:8px;margin:8px 0 0}
+.cal-tools .cal-tog,.cal-tools .cal-phadd{height:28px;padding:0 12px;border-radius:14px;background:var(--surface-2);color:var(--ink);font-size:13px;white-space:nowrap}
+.cal-tools .cal-phadd{margin-left:auto;box-shadow:inset 0 0 0 1.5px var(--photo)}   /* 사진 색 테두리로 강조(글자는 대비를 위해 기본 글자색) */
 .cal-grid.nochip .cal-chips,.cal-legend.nochip .who{display:none}
 /* 일정을 숨기면 대표 사진 칸의 어둡게 막을 걷어 사진을 원래 색과 밝기로. 날짜 숫자는 둥근 바탕을 조금 진하게 해서 흰 사진에서도 읽히게(오늘, 고른 날 표시는 그대로) */
 .cal-grid.nochip .cal-day.ph::before{display:none}
@@ -928,7 +931,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.29.0';
+const VERSION = '1.29.1';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -5090,6 +5093,7 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     });
     // 대표 사진(1.25.0): 있으면 칸 뒤에 썸네일(ph), 사진은 있는데 대표가 없으면 옅은 음영(pho). 사진을 모르는 연결 코드면 없음
     const phOn = photoSupport !== 'no', phDays = new Set(phOn ? photos.map((p) => p.date) : []), phLoad = [];
+    const phAdd = !PREVIEW && connected() && phOn;   // 도구 줄 '+ 사진 추가'(1.29.1): 그날 창 '추가' 타일과 같은 조건
     let grid = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(start, i);
@@ -5122,7 +5126,8 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     body.innerHTML = `${modeBar()}${note}<div class="cal-nav"><button class="arrow" type="button" data-act="prev" aria-label="이전 달">${icon('left')}</button><h3>${y}년 ${m}월</h3><button class="arrow" type="button" data-act="next" aria-label="다음 달">${icon('right')}</button></div>
       <div class="cal-swipe${slide ? ` go-${slide}` : ''}"><div class="cal-week">${WEEK.map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>
       <div class="cal-grid${off ? ' nochip' : ''}">${grid}</div></div>
-      <p class="cal-legend${off ? ' nochip' : ''}">${chipTog(off)}${EV_WHO.map((w) => `<span class="who">${whoDot(w)}${esc(whoName(w))}</span>`).join('')}${phOn && photos.length ? '<span><i class="cal-pho-key"></i>사진 있는 날</span>' : ''}</p>
+      <div class="cal-tools">${chipTog(off)}${phAdd ? '<button class="cal-phadd" type="button" data-act="calphoto">+ 사진 추가</button>' : ''}</div>
+      <p class="cal-legend${off ? ' nochip' : ''}">${EV_WHO.map((w) => `<span class="who">${whoDot(w)}${esc(whoName(w))}</span>`).join('')}${phOn && photos.length ? '<span><i class="cal-pho-key"></i>사진 있는 날</span>' : ''}</p>
       ${list}`;
     paintHead();
     zoomCells(body);
@@ -5177,6 +5182,9 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     if (act === 'prev' || act === 'next') moveMonth(act);
     else if (act === 'add') openEventSheet(null, sel, back);
     else if (act === 'chips' && mode === 'ev') toggleChips();
+    // 달력 '+ 사진 추가'(1.29.1): 기존 올리기 흐름 그대로, 날짜는 찍은 날짜. 닫거나 올리기를 누르면 back으로 이 달력에 돌아옴.
+    // 달력에서 고른 날짜로 넣으려면 이 줄만 pickPhotos(back, sel)로 바꾸면 됨(그때 올리기 창의 '찍은 날짜로 들어가요.'는 저절로 빠짐)
+    else if (act === 'calphoto' && mode === 'ev') pickPhotos(back);
   });
   const foot = h('footer', { class:'sheet-foot' });
   const add = h('button', { class:'primary', type:'button' }, '+ 일정 추가');
@@ -7324,6 +7332,7 @@ function upqGotPhoto(p) {
   picsSig = ''; renderPics();
   if (albumRedraw) albumRedraw();
   if (dayPhRedraw) dayPhRedraw();
+  if (sheet && sheet.box._cal && sheet.box._repaint) sheet.box._repaint();   // 일정 달력이 맨 위면 사진 있는 날 음영과 대표를 새로(1.29.1)
 }
 function upqFinishToast(done, failed) {
   if (failed) toast(`사진 ${done}장 올렸고 ${failed}장은 못 올렸어요`, { label:'보기', run:openUpQueue });
