@@ -473,6 +473,7 @@ span.chip{display:inline-flex;align-items:center}
 .cal-legend .cal-pho-key{width:12px;height:12px;border-radius:3px;background:var(--cal-pho);box-shadow:inset 0 0 0 1px var(--line)}
 .evday-ph{margin-top:14px}
 .evday-ph .fl{margin:0 2px 6px;font-size:14px;color:var(--muted)}
+.evday-ph .ptile.add{height:76px;border-radius:16px}/* 앨범 줄 끝 '추가' 타일(1.29.0)은 사진 타일과 같은 크기(아래 버튼 .add 규칙의 높이를 덮음) */
 .ptile.pick[aria-pressed="true"]{outline:3px solid var(--photo);outline-offset:-3px}
 .ptile.pick[aria-pressed="true"]::after{content:"대표";position:absolute;left:4px;top:4px;padding:0 7px;border-radius:999px;background:var(--photo);color:var(--ph-on);font-size:11px;line-height:17px}
 .evday-ph .chip{margin-top:8px}
@@ -492,6 +493,12 @@ span.chip{display:inline-flex;align-items:center}
 .evday-empty{margin:6px 2px 4px;padding:14px;border-radius:14px;background:var(--surface-2);color:var(--muted);font-size:15px;text-align:center}
 .cal-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 14px;margin:8px 0 2px;font-size:13px;color:var(--muted)}
 .cal-legend span{display:inline-flex;align-items:center;gap:5px}
+/* 일정 칩 보이기/숨기기(1.29.0): 숨기면 칸의 칩과 범례의 사람 색 점을 감춤(대표 사진이 잘 보이게). 이 폰에만 기억(store calChips) */
+.cal-legend .cal-tog{height:28px;padding:0 12px;border-radius:14px;background:var(--surface-2);color:var(--ink);font-size:13px;white-space:nowrap}
+.cal-grid.nochip .cal-chips,.cal-legend.nochip .who{display:none}
+/* 일정을 숨기면 대표 사진 칸의 어둡게 막을 걷어 사진을 원래 색과 밝기로. 날짜 숫자는 둥근 바탕을 조금 진하게 해서 흰 사진에서도 읽히게(오늘, 고른 날 표시는 그대로) */
+.cal-grid.nochip .cal-day.ph::before{display:none}
+.cal-grid.nochip .cal-day.ph:not(.today) .n{background:rgba(0,0,0,.55)}
 .evg{margin-top:16px}
 .evg h4{margin:0 2px 4px;font-size:14px;font-weight:400;color:var(--muted)}
 .evl{list-style:none;margin:0;padding:0}
@@ -921,7 +928,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.28.0';
+const VERSION = '1.29.0';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -4780,10 +4787,11 @@ function openDaySheet(d, backCal, reuse) {
   const drawPh = () => {
     ph.innerHTML = ''; phStrip = null; phDel = null;
     const alb = photoSupport === 'no' ? [] : photosOn(d);
-    ph.hidden = !alb.length;
-    if (!alb.length) return;
+    const canAdd = !PREVIEW && connected() && photoSupport !== 'no';   // 줄 끝 '추가' 타일(1.29.0): 연결돼 있고 사진을 아는 연결 코드일 때만
+    ph.hidden = !alb.length && !canAdd;
+    if (!alb.length && !canAdd) return;
     const cur = calPhotoOf(d);
-    ph.appendChild(h('p', { class:'fl' }, `이날 앨범 사진 ${alb.length}장, 눌러서 대표로 골라요`));
+    if (alb.length) ph.appendChild(h('p', { class:'fl' }, `이날 앨범 사진 ${alb.length}장, 눌러서 대표로 골라요`));
     const strip = h('div', { class:'strip' });
     alb.forEach((p) => {
       const tile = photoTile(p, () => {
@@ -4795,6 +4803,11 @@ function openDaySheet(d, backCal, reuse) {
       tile.setAttribute('aria-pressed', String(!!cur && cur.id === p.id));
       strip.appendChild(tile);
     });
+    if (canAdd) {   // 사진 올리기 흐름(pickPhotos, 올리기 큐) 그대로, 날짜만 이 창의 날짜로. 닫거나 올리기를 누르면 이 창으로 돌아옴
+      const addT = h('button', { class:'ptile add', type:'button', 'data-act':'phadd', 'aria-label':'사진 올리기' }, `${icon('plus')}<span>추가</span>`);
+      addT.addEventListener('click', () => pickPhotos(backDay, d));
+      strip.appendChild(addT);
+    }
     ph.appendChild(strip); phStrip = strip;
     if (cur) ph.appendChild(repPosBox(d, cur));   // 대표 위치(1.26.0): 달력 칸 모양 미리보기를 끌어서 보일 부분을 옮김
     // 연결 코드가 대표 사진을 모르면(1.24.0까지) 이 폰에만 있다고 알려 줌
@@ -4820,7 +4833,13 @@ function openDaySheet(d, backCal, reuse) {
   const add = h('button', { class:'primary', type:'button' }, '+ 이날 일정 추가');
   add.addEventListener('click', () => openEventSheet(null, d, backDay));
   foot.appendChild(add);
-  openSheet({ title:evDayLong(d), iconName:'calendar', color:'p-all', body, footer:foot, onClose:backCal, stack:!reuse, reuse:!!reuse, keepBelow:!reuse });
+  const dayBox = openSheet({ title:evDayLong(d), iconName:'calendar', color:'p-all', body, footer:foot, onClose:backCal, stack:!reuse, reuse:!!reuse, keepBelow:!reuse });
+  // 올린 사진이 들어오면(upqGotPhoto) 이 창이 맨 위에 있을 때 앨범 줄과 뒤 달력을 다시 그림(1.29.0)
+  const redraw = () => {
+    if (!sheet || sheet.box !== dayBox) { if (dayPhRedraw === redraw) dayPhRedraw = null; return; }
+    drawPh(); if (underSheet && underSheet.box._repaint) underSheet.box._repaint();
+  };
+  dayPhRedraw = redraw;
   if (underSheet && underSheet.box._repaint) underSheet.box._repaint();   // 그날 일정을 고치고 돌아오면 뒤 달력도 새로
 }
 
@@ -4843,7 +4862,7 @@ function zoomCells(root) {
 /* 대표 위치(1.26.0): 그날 창의 달력 칸 모양 미리보기. 칸과 같은 가로세로 비율(아래 달력 칸을 재서, 없으면 창 너비의 7분의 1과 88px),
    끌면(pointer) 사진이 따라 움직이고 사진 끝 밖으로는 안 나감(background-position 0~100%). 손을 떼면 저장하고 아래 달력도 다시 그림.
    확대(1.28.0): 두 손가락으로 벌리거나 오므리면 100~400% 확대(손가락 사이 지점이 그 자리에 머묾), '－' '＋'는 틀 가운데 기준으로 25%씩.
-   확대하면 가로세로 모두 넘치니 양쪽으로 옮길 수 있고 사진 끝 밖으로는 안 나감. '처음대로'는 가운데, 확대 100 */
+   확대하면 가로세로 모두 넘치니 양쪽으로 옮길 수 있고 사진 끝 밖으로는 안 나감. '원래대로'는 가운데, 확대 100 */
 function repPosBox(d, rep) {
   const box = h('div', { class:'rep-pos' });
   const cell = document.querySelector('.sheet .cal-grid .cal-day');   // 그날 창을 처음 그릴 때는 달력이 아직 아래로 안 내려감
@@ -4858,7 +4877,7 @@ function repPosBox(d, rep) {
   const tools = h('div', { class:'rep-tools' });
   const zout = h('button', { class:'rep-zoom', type:'button', 'aria-label':'작게' }, '－');
   const zin = h('button', { class:'rep-zoom', type:'button', 'aria-label':'크게' }, '＋');
-  const mid = h('button', { class:'rep-mid', type:'button' }, '처음대로');
+  const mid = h('button', { class:'rep-mid', type:'button' }, '원래대로');
   tools.append(zout, zin, mid);
   side.appendChild(tools);
   box.append(frame, side);
@@ -4982,6 +5001,17 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     return show.map((e) => { const k = (EV_COLOR[e.who] || 'p-all').slice(2); return `<b class="cal-chip" style="--cb:var(--cb-${k});--ci:var(--ci-${k})">${esc(e.title)}</b>`; }).join('')
       + (list.length > 3 ? `<b class="cal-more">+${list.length - 2}</b>` : '');
   };
+  // 일정 칩 보이기/숨기기(1.29.0): 이 폰에만 기억, 기본은 보이기. 숨겨도 aria-label, 아래 목록, 날짜 누르기는 그대로
+  const chipsOn = () => store.get('calChips', true) !== false;
+  const chipTog = (off) => `<button class="cal-tog" type="button" data-act="chips" aria-pressed="${off}">${off ? '일정 보이기' : '일정 숨기기'}</button>`;
+  const toggleChips = () => {   // 다시 그리지 않고 클래스만 바꿈(대표 사진 받기와 겹치지 않게)
+    const off = chipsOn();
+    store.set('calChips', !off);
+    const g = body.querySelector('.cal-grid'), lg = body.querySelector('.cal-legend'), tb = body.querySelector('.cal-tog');
+    if (g) g.classList.toggle('nochip', off);
+    if (lg) lg.classList.toggle('nochip', off);
+    if (tb) { tb.setAttribute('aria-pressed', String(off)); tb.textContent = off ? '일정 보이기' : '일정 숨기기'; }
+  };
   const modeBar = () => `<div class="seg cal-mode" role="group" aria-label="보기"><button type="button" data-mode="ev" aria-pressed="${mode === 'ev'}">일정</button><button type="button" data-mode="meal" aria-pressed="${mode === 'meal'}">이유식</button></div>`;
   const paintHead = () => {   // 창 제목, 아이콘, 아래 버튼도 모드에 맞춤
     if (!calBox) return;
@@ -5048,6 +5078,7 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     const start = addDays(dstr(first), -first.getDay());
     const weeks = Math.ceil((first.getDay() + new Date(y, m, 0).getDate()) / 7);
     if (mode === 'meal') { paintMeal(y, m, start, weeks); return; }
+    const off = !chipsOn();   // 일정 칩을 숨겼는지(1.29.0)
     // 달력 칸마다 걸친 일정을 한 번에 모아 둠(일정이 많아도 빠르게)
     const gridEnd = addDays(start, weeks * 7 - 1), byDay = new Map();
     evRange(start, gridEnd).forEach((e) => {
@@ -5090,8 +5121,8 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     const note = connected() && eventSupport === 'no' ? '<p class="ev-note">연결 코드를 새 버전으로 바꾸면 일정이 가족과 같이 보여요. 지금은 이 폰에만 있어요.</p>' : '';
     body.innerHTML = `${modeBar()}${note}<div class="cal-nav"><button class="arrow" type="button" data-act="prev" aria-label="이전 달">${icon('left')}</button><h3>${y}년 ${m}월</h3><button class="arrow" type="button" data-act="next" aria-label="다음 달">${icon('right')}</button></div>
       <div class="cal-swipe${slide ? ` go-${slide}` : ''}"><div class="cal-week">${WEEK.map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>
-      <div class="cal-grid">${grid}</div></div>
-      <p class="cal-legend">${EV_WHO.map((w) => `<span>${whoDot(w)}${esc(whoName(w))}</span>`).join('')}${phOn && photos.length ? '<span><i class="cal-pho-key"></i>사진 있는 날</span>' : ''}</p>
+      <div class="cal-grid${off ? ' nochip' : ''}">${grid}</div></div>
+      <p class="cal-legend${off ? ' nochip' : ''}">${chipTog(off)}${EV_WHO.map((w) => `<span class="who">${whoDot(w)}${esc(whoName(w))}</span>`).join('')}${phOn && photos.length ? '<span><i class="cal-pho-key"></i>사진 있는 날</span>' : ''}</p>
       ${list}`;
     paintHead();
     zoomCells(body);
@@ -5145,6 +5176,7 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     const act = b.dataset.act;
     if (act === 'prev' || act === 'next') moveMonth(act);
     else if (act === 'add') openEventSheet(null, sel, back);
+    else if (act === 'chips' && mode === 'ev') toggleChips();
   });
   const foot = h('footer', { class:'sheet-foot' });
   const add = h('button', { class:'primary', type:'button' }, '+ 일정 추가');
@@ -6606,6 +6638,7 @@ let photosVer = PREVIEW ? 0 : store.get('photosVer', -1);
 let photoSupport = PREVIEW ? 'yes' : store.get('photoSupport', '');
 let demoBackend = null;   // 미리보기 복사본에서만 채워짐
 let albumRedraw = null;
+let dayPhRedraw = null;   // 그날 일정 창의 앨범 줄 다시 그리기(1.29.0, 창이 맨 위에 있을 때만)
 let picsSig = '';
 // 달력 대표 사진(1.25.0): 시트 '사진' 탭 N열 '대표'(받은 photos의 rep)로 가족이 같이 봄.
 // 고르고 아직 못 보낸 것은 calRepOutbox {날짜: 사진 id, 빼기는 ''}(날짜별 마지막 것만), 다음 sync에 photoRep으로 보냄.
@@ -7290,6 +7323,7 @@ function upqGotPhoto(p) {
   savePhotos();
   picsSig = ''; renderPics();
   if (albumRedraw) albumRedraw();
+  if (dayPhRedraw) dayPhRedraw();
 }
 function upqFinishToast(done, failed) {
   if (failed) toast(`사진 ${done}장 올렸고 ${failed}장은 못 올렸어요`, { label:'보기', run:openUpQueue });
@@ -7397,7 +7431,8 @@ function openPhotoSetup() {
 }
 
 let photoInput = null;
-function pickPhotos(back) {
+// back: 'album'이면 앨범으로, 함수면 닫거나 올리기를 누른 뒤 그 함수로 돌아감(그날 일정 창, 1.29.0). day: 있으면 찍은 날 대신 그 날짜로 올림
+function pickPhotos(back, day) {
   if (!PREVIEW && !connected()) { toast('사진은 가족 기록(구글 시트)에 연결해야 올릴 수 있어요'); return; }
   if (!PREVIEW && photoSupport === 'no') { openPhotoSetup(); return; }
   if (!photoInput) {
@@ -7405,16 +7440,17 @@ function pickPhotos(back) {
     document.body.appendChild(photoInput);
   }
   photoInput.value = '';
-  photoInput.onchange = () => { const files = Array.from(photoInput.files || []); if (files.length) openUpload(files, back); };
+  photoInput.onchange = () => { const files = Array.from(photoInput.files || []); if (files.length) openUpload(files, back, day); };
   photoInput.click();
 }
 
-async function openUpload(files, back) {
+async function openUpload(files, back, day) {
   const have = new Set(photos.map((p) => `${p.name}|${p.size}`));
   if (!PREVIEW) { try { (await upqList()).forEach((x) => { if (x.state !== 'draft') have.add(`${x.name}|${x.size}`); }); } catch (e) {} }   // 큐에 있는 것도 같은 사진
   const items = [];
   for (const file of files) {
     const it = { file, when:await photoWhen(file), s:'wait', err:'' };
+    if (day) it.when = Object.assign({}, it.when, { date:day });   // 그날 창에서 올리면 날짜는 그날, 시간은 찍은 시간 그대로
     if (file.size > MAX_PHOTO) it.s = 'big';
     else if (have.has(`${file.name}|${file.size}`)) it.s = 'dup';
     else have.add(`${file.name}|${file.size}`);   // 한 번에 같은 사진을 두 번 고른 경우
@@ -7454,7 +7490,7 @@ async function openUpload(files, back) {
   if (big) notes.push(`30MB가 넘는 사진 ${big}장은 못 올려요`);
   const dayText = days.slice(0, 3).map((d) => `${md(d)} ${byDay[d]}장`).join(', ') + (days.length > 3 ? ` 외 ${days.length - 3}일` : '');
   const where = PREVIEW ? '미리보기라서 이 화면에만 잠깐 보여요.' : "원본 그대로 구글 드라이브 '반짝이 사진' 폴더에 저장돼요.";
-  sum.innerHTML = `${live.length ? `사진 ${live.length}장, ${esc(dayText)}` : '올릴 사진이 없어요'}<small>찍은 날짜로 들어가요. ${esc(where)}${notes.length ? ` ${esc(notes.join(', '))}.` : ''}</small>`;
+  sum.innerHTML = `${live.length ? `사진 ${live.length}장, ${esc(dayText)}` : '올릴 사진이 없어요'}<small>${day ? '' : '찍은 날짜로 들어가요. '}${esc(where)}${notes.length ? ` ${esc(notes.join(', '))}.` : ''}</small>`;
   paintTiles();
 
   const foot = h('div', { class:'sheet-foot' });
@@ -7482,9 +7518,11 @@ async function openUpload(files, back) {
       } catch (e) { it.qid = null; }
     }
   })();
-  const box = openSheet({ title:'사진 올리기', iconName:'photo', color:'photo', body, footer:foot, onClose:() => {
+  const backFn = typeof back === 'function' ? back : null;   // 그날 일정 창에서 열면 그 창 위에 겹쳐 열고 닫으면 돌아감(1.29.0)
+  const box = openSheet({ title:'사진 올리기', iconName:'photo', color:'photo', body, footer:foot, stack:!!backFn, onClose:() => {
     stop = true;
     if (!PREVIEW && !staged) { dropped = true; stage.then(() => upqDiscard(items.map((it) => it.qid).filter(Boolean))).catch(() => {}); }
+    if (backFn) backFn();
   } });
   const mine = () => sheet && sheet.box === box;
   const cleanup = () => setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 1000);
@@ -7507,6 +7545,7 @@ async function openUpload(files, back) {
       if (mine()) closeSheet(true);
       cleanup();
       if (back === 'album') openAlbum();
+      else if (backFn) backFn();
       toast(`사진 ${ready.length}장을 올려요. ${canBgSync() ? '앱을 나가도 계속 올라가요.' : '다 올라갈 때까지 앱을 켜 두세요.'}${lost ? ` 읽을 수 없는 사진 ${lost}장은 뺐어요.` : ''}`);
       startUploads();
       return;

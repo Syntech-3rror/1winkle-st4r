@@ -6,7 +6,7 @@ const CHANNEL = 'prod';
 const CH = CHANNEL === 'beta'
   ? { beta:true, cache:'babylog-beta-v', upqDb:'babylog-beta', photoCache:'babylog-photos-beta-v1' }
   : { beta:false, cache:'babylog-v', upqDb:'babylog', photoCache:'babylog-photos-v1' };
-const CACHE = CH.cache + '1.28.0';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
+const CACHE = CH.cache + '1.29.0';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
