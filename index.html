@@ -931,7 +931,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.29.1';
+const VERSION = '1.29.2';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -5093,7 +5093,7 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     });
     // 대표 사진(1.25.0): 있으면 칸 뒤에 썸네일(ph), 사진은 있는데 대표가 없으면 옅은 음영(pho). 사진을 모르는 연결 코드면 없음
     const phOn = photoSupport !== 'no', phDays = new Set(phOn ? photos.map((p) => p.date) : []), phLoad = [];
-    const phAdd = !PREVIEW && connected() && phOn;   // 도구 줄 '+ 사진 추가'(1.29.1): 그날 창 '추가' 타일과 같은 조건
+    const phAdd = !PREVIEW;   // 도구 줄 '+ 사진 추가'(1.29.2): 미리보기 말고는 늘 보임. 연결 안 됨이나 사진을 모르는 연결 코드는 누르면 pickPhotos가 안내
     let grid = '';
     for (let i = 0; i < weeks * 7; i++) {
       const d = addDays(start, i);
