@@ -939,7 +939,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.31.0';
+const VERSION = '1.33.0';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -5977,8 +5977,27 @@ const PREP_NAME = { '달걀':'달걀노른자' };
 const PREP_DEFAULT = '깨끗이 씻어 껍질, 씨, 질긴 부분을 빼고 속까지 충분히 익혀요';
 const PREP_SIZE = { '초기':'익혀서 곱게 갈아 체에 내려요', '중기':'1~2mm로 곱게 다져요(익숙해지면 3~5mm까지)', '후기':'5~8mm로 잘라 부드럽게 익혀요' };   // 근거 16, 13
 const RICE_X = { '초기':10, '중기':7.5, '후기':5 };   // 미음(죽) 무게 ÷ 배수 = 쌀(근거 6, 14)
-const RICE_MACHINE = '씻어서 충분히 불린 쌀과 물을 기계 최소선 이상 넣고 이유식 모드로 만들어요. 다 되면 바로 덜어 식히고, 덩어리가 있으면 고운 체에 걸러요. 덜 익었으면 냄비에 옮겨 약불에서 저으며 더 익혀요';
-const RICE_POT = '씻어서 충분히 불린 쌀을 물 조금과 곱게 갈고, 나머지 물을 넣어 약불에서 저으며 완전히 익혀요. 고운 체에 걸러요';
+// 미음 만드는 법은 단계별(1.33.0). 중기와 후기는 체에 거르지 않음
+const RICE_MACHINE = {
+  '초기':'씻어서 충분히 불린 쌀과 물을 기계 최소선 이상 넣고 이유식 모드로 만들어요. 다 되면 바로 덜어 식히고, 덩어리가 있으면 고운 체에 걸러요. 덜 익었으면 냄비에 옮겨 약불에서 저으며 더 익혀요',
+  '중기':'씻어서 30분 이상 불린 쌀과 물을 기계 최소선 이상 넣고 이유식 모드로 만들어요. 중기는 체에 거르지 않아요. 덜 익었으면 냄비에 옮겨 약불에서 저으며 더 익혀요',
+  '후기':'씻어서 충분히 불린 쌀과 물을 기계 최소선 이상 넣고 이유식 모드로 만들어요. 다 되면 바로 덜어 식혀요. 덜 익었으면 냄비에 옮겨 약불에서 저으며 더 익혀요',
+};
+const RICE_POT = {
+  '초기':'씻어서 충분히 불린 쌀을 물 조금과 곱게 갈고, 나머지 물을 넣어 약불에서 저으며 완전히 익혀요. 고운 체에 걸러요',
+  '중기':'씻어서 30분 이상 불린 쌀을 물 조금과 믹서에 짧게 2~3번 끊어 갈아요(쌀알이 1/2~1/3 크기로 남게). 나머지 물을 넣고 센 불에서 눋지 않게 저으며 끓이다가, 끓어오르면 약불로 줄이고 뚜껑을 살짝 덮어 7~10분, 쌀알이 투명하게 퍼질 때까지 저어요. 체에 거르지 않아요',
+  '후기':'씻어서 충분히 불린 쌀을 물 조금과 곱게 갈고, 나머지 물을 넣어 약불에서 저으며 완전히 익혀요',
+};
+// 중기 미음 카드 안 작은 줄 하나 더
+const RICE_NOTE = { '중기':'식으면 되직해지니 원하는 농도보다 살짝 묽을 때 불을 꺼요. 처음엔 조금 곱게 갈다가 익숙해지면 점점 굵게 해요' };
+// 중기 큐브 10개 고정 레시피(1.33.0). 미음 베이스 카드 바로 아래에 보임
+const RICE_CUBE = { '중기':{ title:'큐브 10개 만들기(20ml × 10, 약 200ml)', lines:[
+  '불린 쌀 30g(생쌀 약 22~24g, 밥숟가락 수북이 2번) 또는 중기용 굵은 쌀가루 25g',
+  '물 240ml(채수나 고기 육수도 돼요). 끓이며 줄어드는 양까지 생각한 양이에요',
+  '불린 쌀을 물 50ml와 짧게 2~3번 끊어 갈고, 나머지 물 190ml를 넣어 위 냄비 방법대로 끓여요',
+  '다 되면 200ml쯤인지 보고 모자라면 물을 조금 더해요',
+  '한 김 식혀 20ml 큐브 10칸에 나눠 담고, 완전히 식으면 뚜껑을 덮어 얼려요. 먹일 때 고기, 채소 큐브와 같이 데워 섞어요',
+] } };
 const PREP_MIN = '기계 최소선보다 적으면 최소선까지 늘려 만들고, 남는 건 한 끼씩 얼려 1주일 안에 써요';   // 근거 8, 18
 const PREP_KEEP = '한 끼 먹을 만큼씩 나눠 얼려요. 얼린 건 1주일 안에 써요';   // 근거 18, 8
 const PREP_SERVE = '냉장고에서 녹이고(급하면 밀봉해서 찬물에), 충분히 데운 뒤 5~10분 식혀 체온 정도로 줘요. 실온에 두고 녹이지 않아요. 남은 음식은 실온에 두지 않아요';   // 근거 18, 19
@@ -6095,7 +6114,10 @@ function openMealPrep(tab0, backCal, reuse) {
       if (mk.rice || mk.grains.length) {
         html += `<div class="prep-card prep-base"><p class="prep-title"><b>${mk.rice ? esc(`${mk.rice.name} 약 ${mk.rice.mieum}g: 쌀 ${mk.rice.rice}g + 물 ${mk.rice.water}ml (${mk.rice.x}배죽)`) : '곡류'}</b></p>`
           + mk.grains.map((o) => `<div class="prep-sub"><p class="prep-title"><b>${esc(o.name)} ${esc(o.amt)}</b>${o.tag ? `<small>${esc(o.tag)}</small>` : ''}</p><ul class="prep-lines">${o.def ? li([PREP_DEFAULT]) : li([`손질: ${o.prep}`, `익히기: ${o.cook}`, o.warn && `주의: ${o.warn}`])}</ul></div>`).join('')
-          + (mk.rice ? `<ul class="prep-lines">${li([`기계: ${RICE_MACHINE}`, `냄비: ${RICE_POT}`])}</ul><small class="prep-small">${PREP_MIN}</small>` : '') + '</div>';
+          + (mk.rice ? `<ul class="prep-lines">${li([`기계: ${RICE_MACHINE[mk.stage]}`, `냄비: ${RICE_POT[mk.stage]}`])}</ul><small class="prep-small">${PREP_MIN}</small>`
+            + (RICE_NOTE[mk.stage] ? `<small class="prep-small">${esc(RICE_NOTE[mk.stage])}</small>` : '') : '') + '</div>';
+        const cube = mk.rice && RICE_CUBE[mk.stage];   // 중기에만 큐브 10개 카드
+        if (cube) html += `<div class="prep-card prep-cube"><p class="prep-title"><b>${esc(cube.title)}</b></p><ul class="prep-lines">${li(cube.lines)}</ul></div>`;
       }
       html += mk.cards.map((o) => `<div class="prep-card" data-food="${esc(o.f)}"><p class="prep-title"><b>${esc(o.name)}</b>${o.amt ? `<span>${esc(o.amt)}</span>` : ''}${o.tag ? `<small>${esc(o.tag)}</small>` : ''}</p>
         <ul class="prep-lines">${o.def ? li([PREP_DEFAULT]) : li([`손질: ${o.prep}`, `익히기: ${o.cook}`])}${li([`크기: ${mk.size}`, o.warn && `주의: ${o.warn}`])}</ul></div>`).join('');
@@ -8038,9 +8060,29 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); inst
 const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
 
-function b64e(str) { const bytes = new TextEncoder().encode(str); let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
-function b64d(s) { const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); }
-const inviteLink = () => `${location.origin}${location.pathname}#join=${b64e(JSON.stringify({ u:cfg.apiUrl, c:cfg.code, n:cfg.babyName, b:cfg.birth, s:cfg.sex || '' }))}`;
+// 1.32.0 invite links: '#inv=<token>.<sealed>'. The token is one-time and lasts 10 minutes (the script keeps only its hash).
+// sealed = AES-GCM of the script URL with key SHA-256(token), base64url(iv + ciphertext). The family code, name and birthday are not in the link
+const INVITE_TTL = 10 * 60000;
+const INVITE_TOKEN = /^[0-9a-f]{32,128}$/;
+function b64uEncode(bytes) { let bin = ''; bytes.forEach((b) => { bin += String.fromCharCode(b); }); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }   // decoding: b64uBytes (push)
+async function inviteKey(token, use) {
+  const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, [use]);
+}
+async function inviteSeal(token, url) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv }, await inviteKey(token, 'encrypt'), new TextEncoder().encode(url)));
+  const all = new Uint8Array(iv.length + ct.length); all.set(iv); all.set(ct, iv.length);
+  return b64uEncode(all);
+}
+async function inviteOpen(token, sealed) {
+  const all = b64uBytes(sealed);
+  if (all.length < 12 + 16 + 1) throw new Error('bad_invite');
+  const pt = await crypto.subtle.decrypt({ name:'AES-GCM', iv:all.slice(0, 12) }, await inviteKey(token, 'decrypt'), all.slice(12));
+  return new TextDecoder().decode(pt);
+}
+// Script URLs an invite may point at: Apps Script, or the local fake script the tests use (same rule as the settings check)
+const inviteUrlOk = (u) => /^https:\/\/script\.google\.com\/\S+$/.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/\S*$/.test(u);
 
 function openSettings(first) {
   const body = h('div');
@@ -8066,8 +8108,15 @@ function openSettings(first) {
     </section>
     <section class="set" id="sPushBox" hidden></section>
     <section class="set" id="sInviteBox"><h3>가족 초대</h3>
-      <p class="note" style="margin-top:0">이 링크를 받은 가족은 열기만 하면 같은 기록에 연결돼요. 가족 코드가 들어 있으니 가족에게만 보내세요.</p>
-      <div class="row"><button class="chip" type="button" id="sCopy">초대 링크 복사</button><button class="chip" type="button" id="sShare" hidden>공유하기</button></div>
+      <p class="note" style="margin-top:0">이 링크를 받은 가족은 열기만 하면 같은 기록에 연결돼요. 가족에게만 보내세요.</p>
+      <div class="row"><button class="chip" type="button" id="sInvMake">초대 링크 만들기</button></div>
+      <div id="sInvOut" hidden>
+        <input class="text-input" id="sInvLink" readonly autocomplete="off" spellcheck="false" aria-label="초대 링크">
+        <p class="note">이 링크는 10분 안에 한 번만 쓸 수 있어요.</p>
+        <p class="note" id="sInvLeft" aria-live="polite"></p>
+        <div class="row" id="sInvBtns"><button class="chip" type="button" id="sCopy">초대 링크 복사</button><button class="chip" type="button" id="sShare" hidden>공유하기</button></div>
+      </div>
+      <p class="note" id="sInvMsg" hidden></p>
     </section>
     <section class="set" id="sInstallBox"><h3>홈 화면에 설치</h3><p class="note" id="sInstallText" style="margin-top:0"></p>
       <div class="row"><button class="chip" type="button" id="sInstall" hidden>앱 설치</button></div>
@@ -8184,14 +8233,50 @@ function openSettings(first) {
 
     const inviteBox = $('#sInviteBox', body);
     inviteBox.hidden = !connected();
+    // 1.32.0: a one-time link made by the script (inviteMake). No fallback to the old link if the script does not know invites
+    let invLink = '', invEnd = 0, invTimer = 0;
+    const invOut = $('#sInvOut', body), invMsg = $('#sInvMsg', body), invLeft = $('#sInvLeft', body), invBtns = $('#sInvBtns', body), invInput = $('#sInvLink', body), invMake = $('#sInvMake', body);
+    const invPaint = () => {
+      if (!body.isConnected && invTimer) { clearInterval(invTimer); invTimer = 0; return; }
+      const left = invEnd - Date.now();
+      if (left <= 0) {
+        clearInterval(invTimer); invTimer = 0; invLink = '';
+        invInput.value = ''; invInput.hidden = true; invBtns.hidden = true;
+        invLeft.textContent = '시간이 지났어요. 새로 만들어 주세요.';
+        return;
+      }
+      const sec = Math.ceil(left / 1000);
+      invLeft.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} 남음`;
+    };
+    const invSay = (msg) => { invMsg.textContent = msg; invMsg.hidden = !msg; };
+    invMake.addEventListener('click', async () => {
+      invMake.disabled = true; invSay('');
+      try {
+        const r = await api('inviteMake', { n:cfg.babyName || '', b:cfg.birth || '', s:cfg.sex || '' }, null, 20000);
+        const token = String(r.token || '');
+        if (!INVITE_TOKEN.test(token)) { const e = new Error('bad_response'); e.code = 'bad_response'; throw e; }
+        invLink = `${location.origin}${location.pathname}#inv=${token}.${await inviteSeal(token, cfg.apiUrl)}`;
+        invEnd = Math.min(Number(r.exp) || 0, Date.now() + INVITE_TTL);   // phone clock may be behind the script's
+        invInput.value = invLink; invInput.hidden = false; invBtns.hidden = false; invOut.hidden = false;
+        clearInterval(invTimer); invTimer = setInterval(invPaint, 1000); invPaint();
+      } catch (e) {
+        invOut.hidden = true; invLink = ''; clearInterval(invTimer); invTimer = 0;
+        const c = errCode(e);
+        invSay(c === 'unknown_action' ? '연결 코드를 새로 배포한 뒤에 초대할 수 있어요.'
+          : c === 'offline' ? '인터넷에 연결되지 않았어요.'
+          : c === 'bad_code' ? '가족 코드가 시트에 적어 둔 코드와 달라요.'
+          : `초대 링크를 만들지 못했어요. (오류: ${errShow(c)})`);
+      } finally { invMake.disabled = false; }
+    });
     $('#sCopy', body).addEventListener('click', async () => {
-      const link = inviteLink();
+      if (!invLink) return;
+      const link = invLink;
       try { await navigator.clipboard.writeText(link); toast('초대 링크를 복사했어요'); }
-      catch (e) { const ta = h('textarea', { class:'memo', readonly:true }); ta.value = link; inviteBox.appendChild(ta); ta.select(); }
+      catch (e) { invInput.focus(); invInput.select(); }
     });
     if (navigator.share) {
       const sb = $('#sShare', body); sb.hidden = false;
-      sb.addEventListener('click', () => { navigator.share({ title:`${cfg.babyName || '아기'} 기록`, text:'같이 기록해요', url:inviteLink() }).catch(() => {}); });
+      sb.addEventListener('click', () => { if (invLink) navigator.share({ title:`${cfg.babyName || '아기'} 기록`, text:'같이 기록해요', url:invLink }).catch(() => {}); });
     }
 
     const it = $('#sInstallText', body), ib = $('#sInstall', body);
@@ -8271,22 +8356,44 @@ function askLocalUpload() {
   openSheet({ title:'이 폰의 기록', iconName:'up', color:'warn', body });
 }
 
+// 1.32.0: '#inv=' links are used through the script (returns a Promise of true when joined). Old '#join=' links are refused
+// and never touch this phone's settings. Either way the hash leaves the address bar first
+const INVITE_GONE = '초대 링크가 만료됐거나 이미 쓰였어요. 초대한 가족에게 새 링크를 받아 주세요.';
+let joinMsg = '';   // shown again over the first-run settings (opening a sheet hides the toast)
+function joinNotice(msg) {
+  joinMsg = msg;
+  toast(msg);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('#toast').classList.remove('show'), 8000);   // long enough to read
+}
 function handleJoin() {
-  const m = location.hash.match(/^#join=([A-Za-z0-9_-]+)$/);
-  if (!m) return false;
-  let ok = false;
-  try {
-    const data = JSON.parse(b64d(m[1]));
-    if (data && data.u && data.c) {
-      cfg.apiUrl = String(data.u); cfg.code = String(data.c);
-      if (data.n && !cfg.babyName) cfg.babyName = String(data.n);
-      if (data.b && !cfg.birth) cfg.birth = String(data.b);
-      if (SEXES.includes(data.s) && !cfg.sex) cfg.sex = data.s;   // 성별(1.19.0)
-      saveCfg(); ok = true;
-    }
-  } catch (e) {}
+  const hs = location.hash;
+  const isInv = /^#inv=/.test(hs), isOld = /^#join=/.test(hs);
+  if (!isInv && !isOld) return false;
   try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
-  return ok;
+  if (isOld) { joinNotice('예전 초대 링크는 이제 쓸 수 없어요. 새 초대 링크를 받아 주세요.'); return false; }
+  return joinInvite(hs.slice(5));
+}
+async function joinInvite(part) {
+  const m = part.match(/^([0-9a-f]{32,128})\.([A-Za-z0-9_-]{20,})$/);
+  let url = '';
+  if (m) { try { url = await inviteOpen(m[1], m[2]); } catch (e) { url = ''; } }
+  if (!m || !inviteUrlOk(url)) { joinNotice(INVITE_GONE); return false; }
+  let r;
+  try { r = await apiOnce('inviteUse', { token:m[1] }, { apiUrl:url, code:'' }, 20000); }
+  catch (e) {
+    const c = errCode(e);
+    joinNotice(c === 'invite_gone' || c === 'bad_code' || c === 'unknown_action' ? INVITE_GONE : '연결이 안 돼요. 인터넷을 확인하고 링크를 다시 열어 주세요.');
+    return false;
+  }
+  if (!r || !r.code) { joinNotice(INVITE_GONE); return false; }
+  // same as the old link: connection is replaced, name, birthday and sex only where this phone has none
+  cfg.apiUrl = url; cfg.code = String(r.code);
+  if (r.n && !cfg.babyName) cfg.babyName = String(r.n);
+  if (r.b && !cfg.birth) cfg.birth = String(r.b);
+  if (SEXES.includes(r.s) && !cfg.sex) cfg.sex = r.s;
+  saveCfg();
+  return true;
 }
 
 /* ---------- 시작 ---------- */
@@ -8297,7 +8404,7 @@ function setView(d) {
   if (connected()) scheduleSync(0);
 }
 
-function boot() {
+async function boot() {
   $('#settingsBtn').innerHTML = icon('gear');
   $('#chartBtn').innerHTML = icon('chart');
   $('#chartBtn').addEventListener('click', () => openCharts());
@@ -8357,6 +8464,8 @@ function boot() {
   });
 
   const joined = !PREVIEW && handleJoin();
+  let joinOk = joined;
+  if (joined && joined.then) { render(); joinOk = await joined; }   // 1.32.0: wait for the script before syncing with this phone's settings
   if (connected()) swCfg();
   render();
   if (!PREVIEW) {
@@ -8385,10 +8494,10 @@ function boot() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
-  if (joined) {
+  if (joinOk) {
     toast('가족 기록에 연결했어요');
   } else if (!PREVIEW && !cfg.done && !cfg.who && !cfg.apiUrl) {
-    setTimeout(() => openSettings(true), 300);
+    setTimeout(() => { openSettings(true); if (joinMsg) joinNotice(joinMsg); }, 300);
   }
   if (connected()) sync();
 }
