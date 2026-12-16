@@ -6,7 +6,7 @@ const CHANNEL = 'prod';
 const CH = CHANNEL === 'beta'
   ? { beta:true, cache:'babylog-beta-v', upqDb:'babylog-beta', photoCache:'babylog-photos-beta-v1' }
   : { beta:false, cache:'babylog-v', upqDb:'babylog', photoCache:'babylog-photos-v1' };
-const CACHE = CH.cache + '1.33.1';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
+const CACHE = CH.cache + '1.33.2';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
@@ -302,7 +302,7 @@ const upqErr = (code) => Object.assign(new Error(code), { code });
 // A script without the new actions (unknown_action) or an origin it refuses (bad_origin) falls back to the usual photoAdd with the original
 async function upqSend(it, cfg, env) {
   if (!it.view || !it.thumb) {
-    const s = await env.small(it.file);
+    const s = await env.small(it.file, it);   // 1.33.2: the page may have it made ahead already (it.id)
     if (!s || !s.view || !s.thumb) throw upqErr('decode');
     Object.assign(it, s);
     await upqPatch(it.id, { view:s.view, thumb:s.thumb, w:s.w, h:s.h });
@@ -478,7 +478,7 @@ function upqPutBody(url, body, headers, signal, onUp) {
 }
 /* ---------- 1.30.0 direct upload end ---------- */
 const upqSleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/* 큐 올리기. env: { owner, v, small(blob)→{view, thumb, w, h}|null 또는 없음, deadline(그 뒤로는 새로 안 맡음, 0이면 없음),
+/* 큐 올리기. env: { owner, v, small(blob, it)→{view, thumb, w, h}|null 또는 없음, deadline(그 뒤로는 새로 안 맡음, 0이면 없음),
    keepGoing()→false면 새로 안 맡음, onDone(data, it), onChange(), visible()→Promise<bool>, notify(title, body), finishedHere(stats, failed),
    onSmall(data, it): 1.30.0, the photo row exists (view and thumb) while its original is still uploading,
    prog(it, stage, sent, total): 1.31.0, stage 'small' (view and thumb), 'orig' (original to Drive), 'resume' (original, going on after a cut), 'one' (the usual photoAdd), '' when this try ends.

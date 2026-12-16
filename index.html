@@ -939,7 +939,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.33.1';
+const VERSION = '1.33.2';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -7177,7 +7177,7 @@ const upqErr = (code) => Object.assign(new Error(code), { code });
 // A script without the new actions (unknown_action) or an origin it refuses (bad_origin) falls back to the usual photoAdd with the original
 async function upqSend(it, cfg, env) {
   if (!it.view || !it.thumb) {
-    const s = await env.small(it.file);
+    const s = await env.small(it.file, it);   // 1.33.2: the page may have it made ahead already (it.id)
     if (!s || !s.view || !s.thumb) throw upqErr('decode');
     Object.assign(it, s);
     await upqPatch(it.id, { view:s.view, thumb:s.thumb, w:s.w, h:s.h });
@@ -7353,7 +7353,7 @@ function upqPutBody(url, body, headers, signal, onUp) {
 }
 /* ---------- 1.30.0 direct upload end ---------- */
 const upqSleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/* 큐 올리기. env: { owner, v, small(blob)→{view, thumb, w, h}|null 또는 없음, deadline(그 뒤로는 새로 안 맡음, 0이면 없음),
+/* 큐 올리기. env: { owner, v, small(blob, it)→{view, thumb, w, h}|null 또는 없음, deadline(그 뒤로는 새로 안 맡음, 0이면 없음),
    keepGoing()→false면 새로 안 맡음, onDone(data, it), onChange(), visible()→Promise<bool>, notify(title, body), finishedHere(stats, failed),
    onSmall(data, it): 1.30.0, the photo row exists (view and thumb) while its original is still uploading,
    prog(it, stage, sent, total): 1.31.0, stage 'small' (view and thumb), 'orig' (original to Drive), 'resume' (original, going on after a cut), 'one' (the usual photoAdd), '' when this try ends.
@@ -7441,6 +7441,53 @@ async function upqSmallPage(blob) {
     const view = await scaleJpeg(d, 1600, 0.82), thumb = await scaleJpeg(d, 480, 0.74);
     return view && thumb ? { view, thumb, w:d.w, h:d.h } : null;
   } finally { d.done(); }
+}
+/* 1.33.2 make ahead: while the page sends, view and thumb for the next waiting photos (send order) are made early and written
+   to the queue (upqPatch), so a worker that takes one can send at once. At most UPQ_PAR made-ahead photos nobody has taken yet.
+   One decode at a time on this page (make-ahead and workers share upqDecLock). Nothing is kept in memory past one photo.
+   A photo being made ahead that a worker takes: the worker waits for that job (upqSmallJobs) instead of decoding it again.
+   A failed make-ahead is quiet: the worker decodes it itself later and reports 'decode' as before */
+let upqDecLock = Promise.resolve(), upqPreOn = false, upqPreWake = null;
+const upqSmallJobs = new Map(), upqPreBad = new Set();
+function upqLocked(fn) {
+  const job = upqDecLock.then(fn);
+  upqDecLock = job.then(() => {}, () => {});
+  return job;
+}
+async function upqSmallShared(blob, it) {
+  const pre = it && upqSmallJobs.get(it.id);
+  if (pre) { const s = await pre.catch(() => null); if (s) return s; }
+  return upqLocked(() => upqSmallPage(blob));
+}
+const upqPreKick = () => { if (upqPreWake) upqPreWake(); };
+async function upqPrep() {
+  if (upqPreOn) return;
+  upqPreOn = true;
+  try {
+    while (upqBusy && !document.hidden) {
+      const now = Date.now(), held = (x) => x.claimedAt && now - x.claimedAt < UPQ_STALE;
+      const free = (await upqList()).filter((x) => x.state === 'wait' && !held(x));
+      const it = free.filter((x) => !(x.view && x.thumb) && !upqPreBad.has(x.id) && !upqSmallJobs.has(x.id))
+        .sort((a, b) => (a.addedAt - b.addedAt) || (a.seq - b.seq))[0];
+      if (!it || free.filter((x) => x.view && x.thumb).length >= UPQ_PAR) {
+        await new Promise((r) => { upqPreWake = r; setTimeout(r, 1000); });
+        upqPreWake = null;
+        continue;
+      }
+      const id = it.id;
+      const job = upqLocked(async () => {
+        const cur = (await upqList()).find((x) => x.id === id);   // taken, removed or made since: skip
+        if (document.hidden || !cur || cur.state !== 'wait' || (cur.view && cur.thumb) || (cur.claimedAt && Date.now() - cur.claimedAt < UPQ_STALE)) return null;
+        const s = await upqSmallPage(cur.file).catch(() => null);
+        if (!s || !s.view || !s.thumb) { upqPreBad.add(id); return null; }
+        await upqPatch(id, (y) => (y.view && y.thumb ? {} : { view:s.view, thumb:s.thumb, w:s.w, h:s.h }));
+        return s;
+      });
+      upqSmallJobs.set(id, job);
+      try { await job; } catch (e) { upqPreBad.add(id); } finally { upqSmallJobs.delete(id); }
+    }
+  } catch (e) { /* next run tries again */ }
+  upqPreOn = false;
 }
 // 고른 사진 한 장을 큐에 담아 둠(state 'draft'). 올리기를 누르기 전이라 올리는 쪽은 안 맡음
 function upqStage(blob, it, seq) {
@@ -7560,12 +7607,14 @@ async function runPageUploads() {
   if (upqBusy || document.hidden) return;
   upqBusy = true;
   upqPaint();
+  upqPrep();   // 1.33.2: make view and thumb ahead while this page sends
   try {
-    const r = await upqRun({ owner:upqOwner, v:VERSION, small:upqSmallPage, deadline:0, keepGoing:() => !document.hidden,
-      onDone:upqDonePage, onSmall:upqDonePage, onChange:upqPaint, prog:(it, stage, sent, total) => upqProgSet(it.id, stage, sent, total, false), visible:async () => !document.hidden, notify:upqNotifyPage, finishedHere:(st, failed) => upqFinishToast(st.done, failed) });
+    const r = await upqRun({ owner:upqOwner, v:VERSION, small:upqSmallShared, deadline:0, keepGoing:() => !document.hidden,
+      onDone:upqDonePage, onSmall:upqDonePage, onChange:() => { upqPaint(); upqPreKick(); }, prog:(it, stage, sent, total) => upqProgSet(it.id, stage, sent, total, false), visible:async () => !document.hidden, notify:upqNotifyPage, finishedHere:(st, failed) => upqFinishToast(st.done, failed) });
     if (r.offline) toast('인터넷이 연결되면 남은 사진을 이어서 올려요');
   } catch (e) { /* 다음에 다시 */ }
   upqBusy = false;
+  upqPreKick();
   upqPaint();
 }
 // 화면 위 작은 진행 표시: 사진 3/10, 못 올린 게 있으면 그것도
