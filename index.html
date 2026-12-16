@@ -240,6 +240,32 @@ svg{display:block}
 .amon small{margin-left:3px;font-size:13px}
 .agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .agrid .ptile,.up-grid .ptile{width:auto;height:auto;aspect-ratio:1/1;border-radius:10px}
+/* 1.34.0 album select and duplicate modes */
+.album-tools{display:flex;flex-wrap:wrap;gap:8px;margin:8px 2px 0}
+.asel-head{margin:4px 2px 2px;font-size:17px;line-height:1.4}
+.asel-note{margin:2px 2px 0;color:var(--muted);font-size:13px;line-height:1.45}
+.ptile.sel::after{content:"";position:absolute;right:6px;top:6px;width:24px;height:24px;border-radius:50%;box-shadow:inset 0 0 0 2px #fff;background:rgba(0,0,0,.28)}
+.ptile.sel[aria-pressed="true"]{outline:3px solid var(--danger);outline-offset:-3px}
+.ptile.sel[aria-pressed="true"]::after{content:"✓";display:grid;place-items:center;background:#C23B33;box-shadow:inset 0 0 0 2px #fff;color:#fff;font-size:14px;line-height:1}
+.ptile.sel[aria-pressed="true"] img.ok{opacity:.7}
+.ptile.dup[data-dup="keep"]{outline:3px solid var(--ok);outline-offset:-3px}
+.ptile.dup[data-dup="del"] img.ok{opacity:.5}
+.abadge{position:absolute;left:5px;bottom:5px;padding:0 8px;border-radius:999px;font-size:12px;line-height:20px;color:#fff;background:rgba(0,0,0,.62)}
+.ptile.dup[data-dup="del"] .abadge{background:#C23B33}
+.adup .amon{margin-top:14px}
+.afoot .del.fill{flex:1;min-width:0}
+.afoot .chip{height:56px;padding:0 22px;border-radius:18px;font-size:15px}
+.afoot .chip.wide{flex:1}
+.afoot-note{flex:1;min-width:0;margin:0;align-self:center;color:var(--muted);font-size:14px;line-height:1.4}
+.del.fill{background:var(--danger);color:#fff}
+:root[data-theme="dark"] .del.fill{color:#131A2C}
+.del.fill:disabled{opacity:.45}
+.aask{position:absolute;inset:0;z-index:5;display:flex;align-items:flex-end;border-radius:inherit;background:rgba(8,12,24,.42)}
+.aask-panel{width:100%;padding:20px 16px calc(12px + env(safe-area-inset-bottom));border-radius:22px 22px 0 0;background:var(--surface);box-shadow:0 -6px 24px rgba(0,0,0,.18)}
+.aask-msg{margin:0 4px 16px;font-size:16px;line-height:1.5}
+.aask-acts{display:flex;gap:10px}
+.aask-acts .chip{height:56px;padding:0 22px;border-radius:18px;font-size:15px}
+.aask-acts .del.fill{flex:1}
 .note-box{margin:10px 2px;padding:14px 16px;border-radius:16px;background:var(--surface-2);font-size:14px;line-height:1.5}
 .note-box b{display:block;margin-bottom:4px;font-weight:400;font-size:15px}
 .up-sum{margin:2px 2px 12px;font-size:16px;line-height:1.4}
@@ -939,7 +965,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.33.2';
+const VERSION = '1.34.0';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -7910,9 +7936,180 @@ function renderPics() {
   sec.appendChild(strip);
 }
 
+// 1.34.0 duplicates: same taken date, time (minute) and original size in bytes. Photos with no size are left out
+const photoDupKey = (p) => (p.size > 0 && p.date && p.time ? `${p.date}|${p.time}|${p.size}` : '');
+// Groups of 2 or more, newest group first. Inside a group the first uploaded comes first (createdAt, then id)
+function photoDupGroups() {
+  const by = new Map();
+  photos.forEach((p) => { const k = photoDupKey(p); if (!k) return; if (!by.has(k)) by.set(k, []); by.get(k).push(p); });
+  const old = (a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || a.id.localeCompare(b.id);
+  return [...by.values()].filter((g) => g.length > 1).map((g) => g.sort(old)).sort((a, b) => pkey(b[0]).localeCompare(pkey(a[0])));
+}
+// Delete several photos with the existing photoDelete, two requests at a time. Failed ones stay.
+// Same local cleanup as deleting one photo in the viewer (list, cache, day strip, album, calendar picks through savePhotos)
+async function photoDeleteMany(ids, onProg) {
+  const left = ids.slice(), gone = [], failed = [];
+  let done = 0, lastErr = '';
+  const worker = async () => {
+    while (left.length) {
+      const id = left.shift();
+      try { await photoApi.remove(id); gone.push(id); } catch (err) { failed.push(id); lastErr = err && err.code; }
+      done++;
+      if (onProg) onProg(done, ids.length);
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  if (gone.length) {
+    const g = new Set(gone);
+    photos = photos.filter((x) => !g.has(x.id));
+    savePhotos();
+    gone.forEach((id) => pdrop(id));
+    picsSig = ''; renderPics();
+    if (albumRedraw) albumRedraw();
+  }
+  return { gone, failed, lastErr };
+}
+
 function openAlbum() {
   const body = h('div', { class:'album' });
-  let box = null, io = null;
+  const foot = h('footer', { class:'sheet-foot afoot', hidden:true });
+  // 1.34.0: mode '' is the month grid, 'sel' picks photos to delete, 'dup' shows duplicate groups.
+  // picked: ids picked in 'sel'. dupDel: id -> true (delete) or false (keep) in 'dup'. busy: a delete is running
+  const st = { mode:'', picked:new Set(), dupDel:new Map(), busy:false };
+  const canDel = () => !PREVIEW && connected();
+  let box = null, io = null, paintFoot = null;
+  const setMode = (m) => { st.mode = m; st.picked = new Set(); st.dupDel = new Map(); draw(); const r = box && box.querySelector('.sheet-body'); if (r) r.scrollTop = 0; };
+  // Confirm panel over the album, then delete one by one with 'N/M 지우는 중'
+  const ask = (ids, after) => {
+    if (st.busy || !ids.length || !box) return;
+    const n = ids.length;
+    const wrap = h('div', { class:'aask' });
+    const panel = h('div', { class:'aask-panel', role:'alertdialog', 'aria-modal':'true' });
+    const msg = h('p', { class:'aask-msg' }, `${n}장을 지울까요? 드라이브 휴지통으로 가서 30일 안에는 되살릴 수 있어요.`);
+    const acts = h('div', { class:'aask-acts' });
+    const no = h('button', { class:'chip', type:'button' }, '취소');
+    const go = h('button', { class:'del fill', type:'button' }, '지우기');
+    acts.append(go, no);
+    panel.append(msg, acts);
+    wrap.appendChild(panel);
+    const close = () => { if (!st.busy) wrap.remove(); };
+    no.addEventListener('click', close);
+    wrap.addEventListener('click', (e) => { if (e.target === wrap) close(); });
+    go.addEventListener('click', async () => {
+      if (st.busy) return;
+      st.busy = true; no.disabled = true; go.disabled = true;
+      msg.textContent = `0/${n} 지우는 중`;
+      let r;
+      try { r = await photoDeleteMany(ids, (d, m) => { msg.textContent = `${d}/${m} 지우는 중`; }); }
+      finally { st.busy = false; wrap.remove(); }
+      after(r);
+      if (r.failed.length) toast(`못 지운 사진 ${r.failed.length}장. ${photoErrText(r.lastErr)}`);
+      else toast(`사진 ${r.gone.length}장을 지웠어요. 드라이브 휴지통에서 30일 안에 되살릴 수 있어요`);
+    });
+    box.appendChild(wrap);
+    go.focus();
+  };
+  // Bottom bar in 'sel' and 'dup': 'N장 지우기' and '취소'. Where deleting is not possible (preview, not connected) a note instead
+  const makeFoot = (count, run) => {
+    foot.innerHTML = '';
+    const cancel = h('button', { class:'chip', type:'button' }, '취소');
+    cancel.addEventListener('click', () => setMode(''));
+    if (!canDel()) {
+      foot.append(h('p', { class:'afoot-note' }, PREVIEW ? '미리보기에서는 사진을 지울 수 없어요.' : '사진은 가족 기록(구글 시트)에 연결해야 지울 수 있어요.'), cancel);
+      return () => {};
+    }
+    const go = h('button', { class:'del fill', type:'button' });
+    go.addEventListener('click', run);
+    foot.append(go, cancel);
+    const paint = () => { const n = count(); go.textContent = `${n}장 지우기`; go.disabled = !n || st.busy; };
+    paint();
+    return paint;
+  };
+  const drawSel = (all) => {
+    const head = h('div', { class:'asel-head' });
+    const paintHead = () => { head.textContent = st.picked.size ? `${st.picked.size}장 골랐어요` : '지울 사진을 눌러 골라요'; };
+    paintHead();
+    body.appendChild(head);
+    paintFoot = makeFoot(() => st.picked.size, () => ask([...st.picked], (r) => {
+      st.picked = new Set(r.failed);
+      if (!r.failed.length) st.mode = '';
+      draw();
+    }));
+    let month = '', grid = null;
+    all.forEach((p) => {
+      const m = p.date.slice(0, 7);
+      if (m !== month) {
+        month = m;
+        const n = all.filter((x) => x.date.startsWith(m)).length;
+        body.appendChild(h('h3', { class:'amon' }, `${Number(m.slice(0, 4))}년 ${Number(m.slice(5, 7))}월 <small>${n}장</small>`));
+        grid = h('div', { class:'agrid' });
+        body.appendChild(grid);
+      }
+      let t = null;
+      t = photoTile(p, () => {
+        if (st.busy) return;
+        if (st.picked.has(p.id)) st.picked.delete(p.id); else st.picked.add(p.id);
+        t.setAttribute('aria-pressed', String(st.picked.has(p.id)));
+        paintHead(); paintFoot();
+      }, io);
+      t.classList.add('sel');
+      t.setAttribute('aria-pressed', String(st.picked.has(p.id)));
+      grid.appendChild(t);
+    });
+  };
+  const drawDup = () => {
+    const groups = photoDupGroups();
+    const ids = new Set();
+    groups.forEach((g) => {
+      g.forEach((p, i) => { ids.add(p.id); if (!st.dupDel.has(p.id)) st.dupDel.set(p.id, i > 0); });   // default: keep the first uploaded, delete the rest
+      if (g.every((p) => st.dupDel.get(p.id))) st.dupDel.set(g[0].id, false);   // always at least one kept
+    });
+    [...st.dupDel.keys()].forEach((id) => { if (!ids.has(id)) st.dupDel.delete(id); });
+    const delIds = () => groups.flat().filter((p) => st.dupDel.get(p.id)).map((p) => p.id);
+    const head = h('div', { class:'asel-head' });
+    const paintHead = () => { head.textContent = `같은 사진 묶음 ${groups.length}개, 지울 사진 ${delIds().length}장`; };
+    if (!groups.length) {
+      body.appendChild(h('p', { class:'empty' }, '같은 사진이 없어요'));
+      foot.innerHTML = '';
+      const back = h('button', { class:'chip wide', type:'button' }, '앨범으로');
+      back.addEventListener('click', () => setMode(''));
+      foot.appendChild(back);
+      paintFoot = () => {};
+      return;
+    }
+    paintHead();
+    body.appendChild(head);
+    body.appendChild(h('p', { class:'asel-note' }, '찍은 시각과 크기가 같은 사진이에요. 사진을 누르면 남김과 지움이 바뀌어요.'));
+    paintFoot = makeFoot(() => delIds().length, () => ask(delIds(), (r) => {
+      if (!r.failed.length) st.mode = '';
+      draw();
+    }));
+    groups.forEach((g) => {
+      const t0 = ampm(g[0].time);
+      const sec = h('section', { class:'adup' });
+      sec.appendChild(h('h3', { class:'amon' }, `${md(g[0].date)} ${t0.ap} ${t0.hm} <small>${g.length}장</small>`));
+      const row = h('div', { class:'agrid' });
+      g.forEach((p) => {
+        const badge = h('span', { class:'abadge' });
+        let t = null;
+        const paint = () => { const del = !!st.dupDel.get(p.id); t.dataset.dup = del ? 'del' : 'keep'; badge.textContent = del ? '지움' : '남김'; t.setAttribute('aria-pressed', String(del)); };
+        t = photoTile(p, () => {
+          if (st.busy) return;
+          if (!st.dupDel.get(p.id)) {
+            if (g.filter((x) => !st.dupDel.get(x.id)).length <= 1) { toast('한 장은 남겨야 해요'); return; }
+            st.dupDel.set(p.id, true);
+          } else st.dupDel.set(p.id, false);
+          paint(); paintHead(); paintFoot();
+        }, io);
+        t.classList.add('dup');
+        t.appendChild(badge);
+        paint();
+        row.appendChild(t);
+      });
+      sec.appendChild(row);
+      body.appendChild(sec);
+    });
+  };
   const draw = () => {
     if (!box || !sheet || sheet.box !== box) { if (albumRedraw === draw) albumRedraw = null; return; }
     if (io) io.disconnect();
@@ -7922,6 +8119,14 @@ function openAlbum() {
     }), { root, rootMargin:'400px 0px' }) : null;
     const all = photosDesc();
     body.innerHTML = '';
+    if (!all.length || (!PREVIEW && photoSupport === 'no')) st.mode = '';
+    if (st.mode) {
+      const live = new Set(all.map((p) => p.id));
+      st.picked.forEach((id) => { if (!live.has(id)) st.picked.delete(id); });
+    }
+    foot.hidden = !st.mode;
+    if (st.mode === 'sel') { drawSel(all); return; }
+    if (st.mode === 'dup') { drawDup(); return; }
     const top = h('div', { class:'album-top' }, `<span>${all.length ? `사진 ${all.length}장` : ''}</span>`);
     const add = h('button', { class:'chip', type:'button' }, `${icon('plus')}사진 올리기`);
     add.addEventListener('click', () => pickPhotos('album'));
@@ -7929,6 +8134,13 @@ function openAlbum() {
     body.appendChild(top);
     if (!PREVIEW && photoSupport === 'no') { body.appendChild(setupNote()); return; }
     if (!all.length) { body.appendChild(h('p', { class:'empty' }, '아직 사진이 없어요. 사진 올리기를 눌러 첫 사진을 넣어 보세요.')); return; }
+    const tools = h('div', { class:'album-tools' });
+    const selB = h('button', { class:'chip', type:'button', 'data-a':'sel' }, '선택');
+    const dupB = h('button', { class:'chip', type:'button', 'data-a':'dup' }, '중복 찾기');
+    selB.addEventListener('click', () => setMode('sel'));
+    dupB.addEventListener('click', () => setMode('dup'));
+    tools.append(selB, dupB);
+    body.appendChild(tools);
     let month = '', grid = null;
     all.forEach((p, i) => {
       const m = p.date.slice(0, 7);
@@ -7942,7 +8154,7 @@ function openAlbum() {
       grid.appendChild(photoTile(p, () => openViewer(all, i), io));
     });
   };
-  box = openSheet({ title:'앨범', iconName:'photo', color:'photo', body, tall:true, onClose:() => { if (io) io.disconnect(); } });
+  box = openSheet({ title:'앨범', iconName:'photo', color:'photo', body, footer:foot, tall:true, onClose:() => { if (io) io.disconnect(); } });
   albumRedraw = draw;
   draw();
 }
