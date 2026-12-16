@@ -939,7 +939,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.33.0';
+const VERSION = '1.33.1';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -5193,7 +5193,7 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     else if (act === 'add') openEventSheet(null, sel, back);
     else if (act === 'chips' && mode === 'ev') toggleChips();
     // 달력 '+ 사진 추가'(1.29.1): 기존 올리기 흐름 그대로, 날짜는 찍은 날짜. 닫거나 올리기를 누르면 back으로 이 달력에 돌아옴.
-    // 달력에서 고른 날짜로 넣으려면 이 줄만 pickPhotos(back, sel)로 바꾸면 됨(그때 올리기 창의 '찍은 날짜로 들어가요.'는 저절로 빠짐)
+    // 달력에서 고른 날짜로 넣으려면 이 줄만 pickPhotos(back, sel)로 바꾸면 됨(1.33.1부터 찍은 날짜를 모르는 사진만 sel로 감)
     else if (act === 'calphoto' && mode === 'ev') pickPhotos(back);
   });
   const foot = h('footer', { class:'sheet-foot' });
@@ -7671,7 +7671,7 @@ function openPhotoSetup() {
 }
 
 let photoInput = null;
-// back: 'album'이면 앨범으로, 함수면 닫거나 올리기를 누른 뒤 그 함수로 돌아감(그날 일정 창, 1.29.0). day: 있으면 찍은 날 대신 그 날짜로 올림
+// back: 'album'이면 앨범으로, 함수면 닫거나 올리기를 누른 뒤 그 함수로 돌아감(그날 일정 창, 1.29.0). day: 1.33.1, only photos with no taken date (EXIF or file name) get this date
 function pickPhotos(back, day) {
   if (!PREVIEW && !connected()) { toast('사진은 가족 기록(구글 시트)에 연결해야 올릴 수 있어요'); return; }
   if (!PREVIEW && photoSupport === 'no') { openPhotoSetup(); return; }
@@ -7690,7 +7690,7 @@ async function openUpload(files, back, day) {
   const items = [];
   for (const file of files) {
     const it = { file, when:await photoWhen(file), s:'wait', err:'' };
-    if (day) it.when = Object.assign({}, it.when, { date:day });   // 그날 창에서 올리면 날짜는 그날, 시간은 찍은 시간 그대로
+    if (day && it.when.src === 'file') it.when = Object.assign({}, it.when, { date:day });   // 1.33.1: keep the taken date (EXIF or file name); only photos without one go to the day window's date, time stays the file time
     if (file.size > MAX_PHOTO) it.s = 'big';
     else if (have.has(`${file.name}|${file.size}`)) it.s = 'dup';
     else have.add(`${file.name}|${file.size}`);   // 한 번에 같은 사진을 두 번 고른 경우
@@ -7730,7 +7730,7 @@ async function openUpload(files, back, day) {
   if (big) notes.push(`30MB가 넘는 사진 ${big}장은 못 올려요`);
   const dayText = days.slice(0, 3).map((d) => `${md(d)} ${byDay[d]}장`).join(', ') + (days.length > 3 ? ` 외 ${days.length - 3}일` : '');
   const where = PREVIEW ? '미리보기라서 이 화면에만 잠깐 보여요.' : "원본 그대로 구글 드라이브 '반짝이 사진' 폴더에 저장돼요.";
-  sum.innerHTML = `${live.length ? `사진 ${live.length}장, ${esc(dayText)}` : '올릴 사진이 없어요'}<small>${day ? '' : '찍은 날짜로 들어가요. '}${esc(where)}${notes.length ? ` ${esc(notes.join(', '))}.` : ''}</small>`;
+  sum.innerHTML = `${live.length ? `사진 ${live.length}장, ${esc(dayText)}` : '올릴 사진이 없어요'}<small>${day ? '찍은 날짜로 들어가요. 찍은 날짜를 모르는 사진은 이날로 들어가요. ' : '찍은 날짜로 들어가요. '}${esc(where)}${notes.length ? ` ${esc(notes.join(', '))}.` : ''}</small>`;
   paintTiles();
 
   const foot = h('div', { class:'sheet-foot' });
