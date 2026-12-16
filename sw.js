@@ -6,7 +6,7 @@ const CHANNEL = 'prod';
 const CH = CHANNEL === 'beta'
   ? { beta:true, cache:'babylog-beta-v', upqDb:'babylog-beta', photoCache:'babylog-photos-beta-v1' }
   : { beta:false, cache:'babylog-v', upqDb:'babylog', photoCache:'babylog-photos-v1' };
-const CACHE = CH.cache + '1.29.2';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
+const CACHE = CH.cache + '1.30.0';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
@@ -220,7 +220,7 @@ self.addEventListener('notificationclick', (event) => {
    한 장씩 맡아 감(claimedAt). 맡은 쪽은 20초마다 시각을 새로 적고, 60초 넘게 안 적으면 멈춘 것으로 보고 다른 쪽이 다시 맡음.
    화면과 서비스워커를 합쳐 한 번에 3장까지. */
 const UPQ_DB = CH.upqDb, UPQ_VER = 2, UPQ_PAR = 3, UPQ_STALE = 60000, UPQ_BEAT = 20000, UPQ_TRIES = 5;
-const UPQ_HARD = ['decode', 'too_big', 'bad_photo', 'bad_id', 'bad_date', 'bad_time', 'bad_code', 'unknown_action'];   // 다시 해도 안 되는 것
+const UPQ_HARD = ['decode', 'too_big', 'bad_photo', 'bad_id', 'bad_date', 'bad_time', 'bad_code', 'unknown_action', 'no_orig'];   // 다시 해도 안 되는 것. no_orig: 1.30.0, the script can't take the original yet
 function upqOpen() {
   return new Promise((resolve, reject) => {
     const r = indexedDB.open(UPQ_DB, UPQ_VER);
@@ -298,12 +298,21 @@ function upqB64(blob) {
 }
 const upqErr = (code) => Object.assign(new Error(code), { code });
 // 한 장 보내기. 보기용과 썸네일이 없으면 만들어 큐에 적어 둠(다시 할 때 또 안 만들게)
+// 1.30.0: direct upload when the script supports it (cfg.direct) or the small step is already done for this photo.
+// A script without the new actions (unknown_action) or an origin it refuses (bad_origin) falls back to the usual photoAdd with the original
 async function upqSend(it, cfg, env) {
   if (!it.view || !it.thumb) {
     const s = await env.small(it.file);
     if (!s || !s.view || !s.thumb) throw upqErr('decode');
     Object.assign(it, s);
     await upqPatch(it.id, { view:s.view, thumb:s.thumb, w:s.w, h:s.h });
+  }
+  if (it.smallDone || (cfg.direct && !it.legacy)) {
+    try { return await upqSendDirect(it, cfg, env); }
+    catch (e) {
+      if (e.code !== 'unknown_action' && e.code !== 'bad_origin') throw e;
+      if (!it.smallDone) { it.legacy = true; await upqPatch(it.id, { legacy:true }); }   // this photo goes the usual way from now on
+    }
   }
   const photo = {
     id:it.id, date:it.date, time:it.time, memo:it.memo || '', name:it.name, mime:it.mime, w:it.w, h:it.h, size:it.size, createdAt:it.createdAt,
@@ -319,11 +328,134 @@ async function upqSend(it, cfg, env) {
   try { data = await res.json(); } catch (e) { throw upqErr('network'); }
   if (!data || !data.ok) throw upqErr((data && data.error) || 'error');
   if (!data.photo) throw upqErr('error');
+  if (!data.photo.orig) throw upqErr('no_orig');   // 1.30.0: an older script returned a row without the original: keep the original in the queue
   return data;
 }
+/* ---------- 1.30.0 direct upload: view and thumb first (photoAddSmall), the original straight to Drive, then photoOrig ----------
+   Queue fields: smallDone (row exists), sess and sessAt (Drive upload session URL, lasts about a week), putAt (an upload was started on sess),
+   origId (Drive file id after the upload), legacy (send this photo the usual way). Progress and the end notice count only finished originals */
+const UPQ_SESS_AGE = 6 * 86400000, UPQ_SESS_N = 10;
+async function upqPost(cfg, env, action, body, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  let res;
+  try {
+    res = await fetch(cfg.apiUrl, { method:'POST', body:JSON.stringify(Object.assign({ action, code:cfg.code, v:env.v }, body)), signal:ctrl.signal, redirect:'follow' });
+  } catch (e) { throw upqErr('network'); } finally { clearTimeout(timer); }
+  let data;
+  try { data = await res.json(); } catch (e) { throw upqErr('network'); }
+  if (!data || !data.ok) throw upqErr((data && data.error) || 'error');
+  return data;
+}
+async function upqSendDirect(it, cfg, env) {
+  if (!it.smallDone) {
+    const photo = { id:it.id, date:it.date, time:it.time, memo:it.memo || '', name:it.name, mime:it.mime, w:it.w, h:it.h, size:it.file.size, createdAt:it.createdAt,
+      view:await upqB64(it.view), thumb:await upqB64(it.thumb) };
+    const data = await upqPost(cfg, env, 'photoAddSmall', { photo }, 120000);
+    if (!data.photo) throw upqErr('error');
+    if (data.photo.orig) return data;   // saved before with its original (an earlier photoAdd whose answer was lost)
+    it.smallDone = true;
+    await upqPatch(it.id, { smallDone:true });
+    if (env.onSmall) { try { await env.onSmall(data, it); } catch (e) { /* the photo still shows on the next sync */ } }
+  }
+  if (!it.origId) {
+    it.origId = await upqPutOrig(it, cfg, env);
+    await upqPatch(it.id, { origId:it.origId });
+  }
+  let data;
+  try { data = await upqPost(cfg, env, 'photoOrig', { id:it.id, fileId:it.origId }, 60000); }
+  catch (e) {
+    if (e.code === 'bad_size' || e.code === 'bad_file') {   // broken or missing upload: send the original again with a new session
+      Object.assign(it, { origId:'', sess:'', sessAt:0, putAt:0 });
+      await upqPatch(it.id, { origId:'', sess:'', sessAt:0, putAt:0 });
+    }
+    throw e;
+  }
+  if (data.gone) return { photo:null, gone:true };   // the photo was deleted meanwhile (the script trashed the original)
+  if (!data.photo || !data.photo.orig) throw upqErr('error');
+  return data;
+}
+// Upload session URL for this photo. A missing or old one is asked for together with other waiting photos without one (one request).
+// One request at a time here: the other workers of this page (or service worker) wait for it and take their URL from the queue
+let upqSessBusy = null;
+async function upqSession(it, cfg, env) {
+  const fresh = (x, now) => x.sess && now - (x.sessAt || 0) < UPQ_SESS_AGE;
+  if (fresh(it, Date.now())) return it.sess;
+  while (upqSessBusy) {
+    try { await upqSessBusy; } catch (e) { /* ask again below */ }
+    const cur = (await upqList()).find((x) => x.id === it.id);
+    if (cur && fresh(cur, Date.now())) { Object.assign(it, { sess:cur.sess, sessAt:cur.sessAt, putAt:0 }); return it.sess; }
+  }
+  const job = upqSessionAsk(it, cfg, env, fresh);
+  upqSessBusy = job;
+  try { return await job; } finally { if (upqSessBusy === job) upqSessBusy = null; }
+}
+async function upqSessionAsk(it, cfg, env, fresh) {
+  const now = Date.now();
+  const other = (x) => x.claimedAt && now - x.claimedAt < UPQ_STALE && x.claimedBy !== env.owner;   // being sent by the other side (page or service worker)
+  const others = (await upqList()).filter((x) => x.id !== it.id && x.state === 'wait' && !x.legacy && !x.origId && !other(x) && !fresh(x, now))
+    .sort((a, b) => (a.addedAt - b.addedAt) || (a.seq - b.seq)).slice(0, UPQ_SESS_N - 1);
+  const want = [it].concat(others);
+  const data = await upqPost(cfg, env, 'photoSessions', { origin:location.origin,
+    photos:want.map((x) => ({ id:x.id, date:x.date, time:x.time, name:x.name, mime:x.mime, size:x.file.size })) }, 60000);
+  const got = {}, errs = {};
+  (Array.isArray(data.sessions) ? data.sessions : []).forEach((s) => { if (s && s.url) got[s.id] = String(s.url); else if (s) errs[s.id] = s.error; });
+  const at = Date.now();
+  for (const x of others) {
+    if (got[x.id]) await upqPatch(x.id, (y) => (y.origId || fresh(y, at) || (y.claimedAt && at - y.claimedAt < UPQ_STALE && y.claimedBy !== env.owner) ? {} : { sess:got[x.id], sessAt:at, putAt:0 }));
+  }
+  if (!got[it.id]) throw upqErr(errs[it.id] || 'session_failed');
+  Object.assign(it, { sess:got[it.id], sessAt:at, putAt:0 });
+  await upqPatch(it.id, { sess:it.sess, sessAt:at, putAt:0 });
+  return it.sess;
+}
+async function upqDriveId(r) {
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* below */ }
+  if (!j || !j.id) throw upqErr('drive_bad');
+  return String(j.id);
+}
+// PUT the original to the session. After an earlier try, ask Drive how much it has (empty PUT, Content-Range bytes */size) and send the rest.
+// If the Range header can't be read (CORS) or the session is gone (404, 410), start over from byte 0 with a new session
+async function upqPutOrig(it, cfg, env) {
+  const size = it.file.size;
+  const drop = async () => { Object.assign(it, { sess:'', sessAt:0, putAt:0 }); await upqPatch(it.id, { sess:'', sessAt:0, putAt:0 }); };
+  let url = await upqSession(it, cfg, env), from = 0;
+  if (it.putAt) {
+    let r;
+    const qc = new AbortController(), qt = setTimeout(() => qc.abort(), 30000);
+    try { r = await fetch(url, { method:'PUT', headers:{ 'Content-Range':`bytes */${size}` }, signal:qc.signal }); }
+    catch (e) { r = null; } finally { clearTimeout(qt); }
+    if (!r) {   // status query failed: offline, or the browser may refuse this request (CORS). If online, start over with a new session
+      if (self.navigator && self.navigator.onLine === false) throw upqErr('network');
+      await drop(); url = await upqSession(it, cfg, env);
+    } else if (r.ok) return upqDriveId(r);
+    else {
+      const m = r.status === 308 ? /^bytes=0-(\d+)$/.exec(r.headers.get('Range') || '') : null;
+      if (m && Number(m[1]) + 1 < size) from = Number(m[1]) + 1;
+      else if (r.status === 308 || r.status === 404 || r.status === 410) { await drop(); url = await upqSession(it, cfg, env); }
+      else throw upqErr(`drive_${r.status}`);
+    }
+  }
+  it.putAt = Date.now();
+  await upqPatch(it.id, { putAt:it.putAt });
+  const headers = { 'Content-Type':it.mime || 'image/jpeg' };
+  if (from) headers['Content-Range'] = `bytes ${from}-${size - 1}/${size}`;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), Math.max(240000, (size - from) / 16));   // slow networks: at least about 16KB/s
+  let r;
+  try { r = await fetch(url, { method:'PUT', body:from ? it.file.slice(from) : it.file, headers, signal:ctrl.signal }); }
+  catch (e) { throw upqErr('network'); } finally { clearTimeout(timer); }
+  if (r.ok) return upqDriveId(r);
+  if (r.status === 308) throw upqErr('network');   // not all bytes arrived: ask again next time
+  if (r.status >= 400 && r.status < 500) await drop();   // session gone or refused: a new one next time
+  throw upqErr(`drive_${r.status}`);
+}
+/* ---------- 1.30.0 direct upload end ---------- */
 const upqSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* 큐 올리기. env: { owner, v, small(blob)→{view, thumb, w, h}|null 또는 없음, deadline(그 뒤로는 새로 안 맡음, 0이면 없음),
-   keepGoing()→false면 새로 안 맡음, onDone(data, it), onChange(), visible()→Promise<bool>, notify(title, body), finishedHere(stats, failed) }
+   keepGoing()→false면 새로 안 맡음, onDone(data, it), onChange(), visible()→Promise<bool>, notify(title, body), finishedHere(stats, failed),
+   onSmall(data, it): 1.30.0, the photo row exists (view and thumb) while its original is still uploading }
    돌려줌: { left(아직 기다리는 장수), offline } */
 async function upqRun(env) {
   const cfg = await upqKv('cfg');
@@ -347,7 +479,7 @@ async function upqRun(env) {
         const data = await upqSend(it, cfg, env);
         await upqDel(it.id);
         await upqCount('done');
-        if (env.onDone) await env.onDone(data, it);
+        if (env.onDone && data.photo) await env.onDone(data, it);   // 1.30.0: no photo when it was deleted before its original arrived
       } catch (e) {
         const code = e.code || 'error';
         const net = code === 'network';
@@ -421,7 +553,7 @@ async function swPhotos() {
   const budget = Number(await upqKv('upqBudget').catch(() => 0)) || SW_UPQ_BUDGET;   // 시험에서만 kv로 줄임
   const r = await upqRun({
     owner:`sw-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, v:CACHE.replace(CH.cache, ''),
-    small:swCanSmall ? swSmall : null, deadline:Date.now() + budget, onDone:swPhotoDone,
+    small:swCanSmall ? swSmall : null, deadline:Date.now() + budget, onDone:swPhotoDone, onSmall:swPhotoDone,
     visible:async () => (await swWindows()).some((w) => w.visibilityState === 'visible'),
     notify:(title, body) => (!CH.beta && self.Notification && Notification.permission === 'granted'
       ? self.registration.showNotification(title, { body, tag:'babylog-photos', icon:'icon-192.png', badge:'badge-96.png', data:{ url:self.registration.scope, album:true } }) : null),
