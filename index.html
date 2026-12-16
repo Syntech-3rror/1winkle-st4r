@@ -121,6 +121,14 @@ svg{display:block}
 .upq-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .upq-main small{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis}
 .upq-list .chip{flex:none;height:40px;padding:0 12px;background:var(--surface)}
+.upq-list li{position:relative;overflow:hidden}
+.upq-st{display:flex;flex-direction:column;gap:2px;min-width:0}
+.upq-main small.upq-bad{color:var(--danger)}
+.upq-num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.upq-bar{position:absolute;left:0;right:0;bottom:0;display:block;height:4px;background:var(--line);pointer-events:none}
+.upq-bar i{position:absolute;left:0;top:0;bottom:0;background:var(--p-all);transition:width .25s linear}
+.upq-bar.wait i{width:100%;background:linear-gradient(90deg,var(--p-all) 50%,transparent 50%) 0 0/16px 100% repeat-x;animation:upstripe .6s linear infinite}
+@keyframes upstripe{to{background-position:16px 0}}
 .pill[data-s="ok"] i{background:var(--ok)}
 .pill[data-s="wait"] i,.pill[data-s="busy"] i{background:var(--warn)}
 .pill[data-s="busy"] i{animation:blink 1s infinite}
@@ -931,7 +939,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.30.0';
+const VERSION = '1.31.0';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -7163,11 +7171,13 @@ async function upqSend(it, cfg, env) {
     id:it.id, date:it.date, time:it.time, memo:it.memo || '', name:it.name, mime:it.mime, w:it.w, h:it.h, size:it.size, createdAt:it.createdAt,
     original:await upqB64(it.file), view:await upqB64(it.view), thumb:await upqB64(it.thumb),
   };
+  const body = JSON.stringify({ action:'photoAdd', code:cfg.code, v:env.v, photo });
+  if (env.prog) env.prog(it, 'one', null, body.length);   // 1.31.0: one step, no byte count (an upload listener on a script request would need a CORS preflight)
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 240000);
   let res;
   try {
-    res = await fetch(cfg.apiUrl, { method:'POST', body:JSON.stringify({ action:'photoAdd', code:cfg.code, v:env.v, photo }), signal:ctrl.signal, redirect:'follow' });
+    res = await fetch(cfg.apiUrl, { method:'POST', body, signal:ctrl.signal, redirect:'follow' });
   } catch (e) { throw upqErr('network'); } finally { clearTimeout(timer); }
   let data;
   try { data = await res.json(); } catch (e) { throw upqErr('network'); }
@@ -7194,6 +7204,7 @@ async function upqPost(cfg, env, action, body, ms) {
 }
 async function upqSendDirect(it, cfg, env) {
   if (!it.smallDone) {
+    if (env.prog) env.prog(it, 'small', null, it.view.size + it.thumb.size);   // 1.31.0: step 1, size only (script request, no byte count)
     const photo = { id:it.id, date:it.date, time:it.time, memo:it.memo || '', name:it.name, mime:it.mime, w:it.w, h:it.h, size:it.file.size, createdAt:it.createdAt,
       view:await upqB64(it.view), thumb:await upqB64(it.thumb) };
     const data = await upqPost(cfg, env, 'photoAddSmall', { photo }, 120000);
@@ -7265,6 +7276,9 @@ async function upqDriveId(r) {
 async function upqPutOrig(it, cfg, env) {
   const size = it.file.size;
   const drop = async () => { Object.assign(it, { sess:'', sessAt:0, putAt:0 }); await upqPatch(it.id, { sess:'', sessAt:0, putAt:0 }); };
+  let stage = it.putAt ? 'resume' : 'orig';   // 1.31.0: 'resume' while asking Drive and when it goes on from the byte Drive has
+  const prog = (sent) => { if (env.prog) env.prog(it, stage, sent, size); };   // 1.31.0: step 2, bytes Drive has (from) plus bytes sent now
+  prog(it.putAt ? null : 0);   // resuming: the start is known only after asking Drive
   let url = await upqSession(it, cfg, env), from = 0;
   if (it.putAt) {
     let r;
@@ -7274,7 +7288,7 @@ async function upqPutOrig(it, cfg, env) {
     if (!r) {   // status query failed: offline, or the browser may refuse this request (CORS). If online, start over with a new session
       if (self.navigator && self.navigator.onLine === false) throw upqErr('network');
       await drop(); url = await upqSession(it, cfg, env);
-    } else if (r.ok) return upqDriveId(r);
+    } else if (r.ok) { prog(size); return upqDriveId(r); }
     else {
       const m = r.status === 308 ? /^bytes=0-(\d+)$/.exec(r.headers.get('Range') || '') : null;
       if (m && Number(m[1]) + 1 < size) from = Number(m[1]) + 1;
@@ -7282,6 +7296,8 @@ async function upqPutOrig(it, cfg, env) {
       else throw upqErr(`drive_${r.status}`);
     }
   }
+  if (!from) stage = 'orig';   // starting over from 0 is not a resume
+  prog(from);
   it.putAt = Date.now();
   await upqPatch(it.id, { putAt:it.putAt });
   const headers = { 'Content-Type':it.mime || 'image/jpeg' };
@@ -7289,18 +7305,37 @@ async function upqPutOrig(it, cfg, env) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(240000, (size - from) / 16));   // slow networks: at least about 16KB/s
   let r;
-  try { r = await fetch(url, { method:'PUT', body:from ? it.file.slice(from) : it.file, headers, signal:ctrl.signal }); }
+  try { r = await upqPutBody(url, from ? it.file.slice(from) : it.file, headers, ctrl.signal, env.prog ? (n) => prog(from + n) : null); }
   catch (e) { throw upqErr('network'); } finally { clearTimeout(timer); }
-  if (r.ok) return upqDriveId(r);
+  if (r.ok) { prog(size); return upqDriveId(r); }
   if (r.status === 308) throw upqErr('network');   // not all bytes arrived: ask again next time
   if (r.status >= 400 && r.status < 500) await drop();   // session gone or refused: a new one next time
   throw upqErr(`drive_${r.status}`);
+}
+// 1.31.0: PUT with upload progress (onUp(bytes of this body sent)) where XMLHttpRequest exists (the page). The service worker has none: plain fetch.
+// Drive PUTs get a CORS preflight anyway, so the upload listener adds no request. The answer looks like fetch's (ok, status, headers.get, json)
+function upqPutBody(url, body, headers, signal, onUp) {
+  if (!onUp || typeof XMLHttpRequest === 'undefined') return fetch(url, { method:'PUT', body, headers, signal });
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    const fail = () => reject(new Error('network'));
+    x.open('PUT', url);
+    Object.keys(headers).forEach((k) => x.setRequestHeader(k, headers[k]));
+    x.upload.onprogress = (e) => onUp(e.loaded);
+    x.onload = () => resolve({ ok:x.status >= 200 && x.status < 300, status:x.status, headers:{ get:(k) => x.getResponseHeader(k) }, json:async () => JSON.parse(x.responseText) });
+    x.onerror = x.onabort = x.ontimeout = fail;
+    if (signal.aborted) { fail(); return; }
+    signal.addEventListener('abort', () => x.abort(), { once:true });
+    x.send(body);
+  });
 }
 /* ---------- 1.30.0 direct upload end ---------- */
 const upqSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* 큐 올리기. env: { owner, v, small(blob)→{view, thumb, w, h}|null 또는 없음, deadline(그 뒤로는 새로 안 맡음, 0이면 없음),
    keepGoing()→false면 새로 안 맡음, onDone(data, it), onChange(), visible()→Promise<bool>, notify(title, body), finishedHere(stats, failed),
-   onSmall(data, it): 1.30.0, the photo row exists (view and thumb) while its original is still uploading }
+   onSmall(data, it): 1.30.0, the photo row exists (view and thumb) while its original is still uploading,
+   prog(it, stage, sent, total): 1.31.0, stage 'small' (view and thumb), 'orig' (original to Drive), 'resume' (original, going on after a cut), 'one' (the usual photoAdd), '' when this try ends.
+   sent is bytes so far or null when unknown, total is bytes of the step }
    돌려줌: { left(아직 기다리는 장수), offline } */
 async function upqRun(env) {
   const cfg = await upqKv('cfg');
@@ -7335,6 +7370,7 @@ async function upqRun(env) {
         if (hard) await upqCount('fail');
       } finally {
         clearInterval(beat);
+        if (env.prog) env.prog(it, '', null, 0);
         if (env.onChange) env.onChange();
       }
     }
@@ -7365,6 +7401,16 @@ async function upqFinish(env, failed) {
 // 화면이 켜져 있는 동안에는 화면도 같은 큐에서 나눠 맡음(합쳐 3장씩)
 const upqOwner = `page-${newId()}`;
 let upqBusy = false, upqPollT = 0, upqView = null;
+// 1.31.0 per-photo progress, in memory only (not written to the queue): id -> { stage:'small'|'orig'|'one', sent (bytes or null), total, sw }.
+// sw entries come from the service worker's 'upq-stage' messages (step only, no bytes). The open list redraws at most 4 times a second
+const upqProg = new Map();
+let upqProgT = 0, upqViewProg = null;
+function upqProgSet(id, stage, sent, total, sw) {
+  const old = upqProg.get(id);
+  if (stage) upqProg.set(id, { stage, sent, total, sw });
+  else if (old && old.sw === sw) upqProg.delete(id);
+  if (upqViewProg && !upqProgT) upqProgT = setTimeout(() => { upqProgT = 0; if (upqViewProg) upqViewProg(); }, 250);
+}
 const canBgSync = () => 'serviceWorker' in navigator && 'SyncManager' in window;
 async function upqSmallPage(blob) {
   const d = await decodePhoto(blob);
@@ -7494,7 +7540,7 @@ async function runPageUploads() {
   upqPaint();
   try {
     const r = await upqRun({ owner:upqOwner, v:VERSION, small:upqSmallPage, deadline:0, keepGoing:() => !document.hidden,
-      onDone:upqDonePage, onSmall:upqDonePage, onChange:upqPaint, visible:async () => !document.hidden, notify:upqNotifyPage, finishedHere:(st, failed) => upqFinishToast(st.done, failed) });
+      onDone:upqDonePage, onSmall:upqDonePage, onChange:upqPaint, prog:(it, stage, sent, total) => upqProgSet(it.id, stage, sent, total, false), visible:async () => !document.hidden, notify:upqNotifyPage, finishedHere:(st, failed) => upqFinishToast(st.done, failed) });
     if (r.offline) toast('인터넷이 연결되면 남은 사진을 이어서 올려요');
   } catch (e) { /* 다음에 다시 */ }
   upqBusy = false;
@@ -7512,6 +7558,7 @@ async function upqPaint() {
     pill.dataset.s = wait ? 'busy' : 'bad';
     pill.querySelector('span').textContent = wait ? `사진 ${st ? Math.min(st.done, st.total) : 0}/${st ? st.total : wait}` : `사진 ${fail}장 못 올림`;
   }
+  upqProg.forEach((p, id) => { if (!list.some((x) => x.id === id)) upqProg.delete(id); });   // 1.31.0: drop progress of photos that left the queue
   if (upqView) upqView(list);
   clearTimeout(upqPollT);
   if (wait && !document.hidden) upqPollT = setTimeout(upqPaint, 1500);   // 서비스워커가 올리는 것도 보이게
@@ -7521,14 +7568,36 @@ function openUpQueue() {
   const body = h('div', { class:'upq' });
   const urls = new Map();
   const src = (it) => { if (!urls.has(it.id)) urls.set(it.id, URL.createObjectURL(it.thumb || it.file)); return urls.get(it.id); };
+  const last = new Map();
+  const mb = (n) => `${(n / 1048576).toFixed(2)}MB`;
+  const LABEL = { small:'미리보기 올리는 중', orig:'원본 올리는 중', resume:'이어 올리는 중', one:'올리는 중' };
+  // 1.31.0: step text and numbers in the row's text line, a thin green bar along the card's bottom edge.
+  // Bytes only for what this page sends to Drive (XHR upload progress), else a moving striped bar
+  const state = (it, now) => {
+    const busy = it.claimedAt && now - it.claimedAt < UPQ_STALE;
+    const sub = (it.smallDone ? '원본 ' : '') + (it.state === 'fail' ? `${it.smallDone ? '못 올렸어요. ' : ''}${photoErrText(it.err)}` : busy ? '올리는 중' : '기다리는 중');   // 1.30.0: the photo shows already, only its original is left
+    if (it.state === 'fail') return `<small class="upq-bad">${esc(sub)}</small>`;   // failed: red text, no bar
+    const p = upqProg.get(it.id), byMe = it.claimedBy === upqOwner, bySw = String(it.claimedBy || '').startsWith('sw-');
+    const mine = byMe && p && !p.sw ? p : null, sw = bySw && p && p.sw ? p : null;
+    if (it.state !== 'wait' || !busy || (!mine && !bySw)) return `<small>${esc(sub)}</small>`;
+    const got = (mine || sw || {}).stage;
+    const stage = LABEL[got] ? got : it.smallDone ? 'orig' : '';
+    const label = LABEL[stage] || '올리는 중';
+    const known = !!mine && mine.sent !== null && mine.total > 0;
+    const sent = known ? Math.min(mine.sent, mine.total) : 0;
+    const num = known ? `${mb(sent)} / ${mb(mine.total)}` : mine && mine.total ? mb(mine.total) : '';
+    const aria = known ? ` aria-valuemin="0" aria-valuemax="${mine.total}" aria-valuenow="${sent}" aria-valuetext="${mb(mine.total)} 중 ${mb(sent)}"` : '';
+    return `<small><span class="upq-lb">${label}</span>${num ? ` <span class="upq-num">${num}</span>` : ''}</small>${mine ? '' : '<small class="upq-sw">앱 밖에서 올리는 중</small>'}`
+      + `<span class="upq-bar${known ? '' : ' wait'}" data-st="${stage || 'one'}" role="progressbar" aria-label="${label}"${aria}><i${known ? ` style="width:${(sent * 100 / mine.total).toFixed(1)}%"` : ''}></i></span>`;
+  };
   const draw = (list) => {
     const now = Date.now();
     const wait = list.filter((x) => x.state === 'wait'), fail = list.filter((x) => x.state === 'fail');
+    last.clear(); list.forEach((x) => last.set(x.id, x));
     const row = (it) => {
       const busy = it.claimedAt && now - it.claimedAt < UPQ_STALE;
       const t = ampm(it.time);
-      const sub = (it.smallDone ? '원본 ' : '') + (it.state === 'fail' ? `${it.smallDone ? '못 올렸어요. ' : ''}${photoErrText(it.err)}` : busy ? '올리는 중' : '기다리는 중');   // 1.30.0: the photo shows already, only its original is left
-      return `<li data-id="${esc(it.id)}"><img alt="" src="${src(it)}"><span class="upq-main"><b>${esc(md(it.date))} ${t.ap} ${t.hm}</b><small>${esc(sub)}</small></span>
+      return `<li data-id="${esc(it.id)}"><img alt="" src="${src(it)}"><span class="upq-main"><b>${esc(md(it.date))} ${t.ap} ${t.hm}</b><span class="upq-st">${state(it, now)}</span></span>
         ${it.state === 'fail' ? '<button class="chip" type="button" data-a="retry">다시 올리기</button>' : ''}${busy ? '' : '<button class="chip" type="button" data-a="drop">빼기</button>'}</li>`;
     };
     body.innerHTML = (wait.length ? `<h4>올릴 사진 ${wait.length}장</h4><ul class="upq-list">${wait.map(row).join('')}</ul>` : '')
@@ -7550,7 +7619,11 @@ function openUpQueue() {
   all.addEventListener('click', async () => { const list = await upqList(); await upqRequeue(list.filter((x) => x.state === 'fail').map((x) => x.id)); startUploads(); upqPaint(); });
   foot.appendChild(all);
   upqView = draw;
-  openSheet({ title:'사진 올리기', iconName:'photo', color:'photo', body, footer:foot, onClose:() => { upqView = null; setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 1000); } });
+  upqViewProg = () => body.querySelectorAll('li[data-id]').forEach((li) => {   // 1.31.0: only the step part of each row, between full redraws
+    const it = last.get(li.dataset.id), st = li.querySelector('.upq-st');
+    if (it && st) { const html = state(it, Date.now()); if (st.innerHTML !== html) st.innerHTML = html; }
+  });
+  openSheet({ title:'사진 올리기', iconName:'photo', color:'photo', body, footer:foot, onClose:() => { upqView = null; upqViewProg = null; setTimeout(() => urls.forEach((u) => URL.revokeObjectURL(u)), 1000); } });
   upqPaint();
 }
 // 서비스워커가 올린 사진, 끝남, 알림을 눌러 앨범 열기
@@ -7559,6 +7632,7 @@ function upqMessages() {
   navigator.serviceWorker.addEventListener('message', (e) => {
     const d = e.data || {};
     if (d.type === 'upq-done' && d.photo) { upqGotPhoto(normPhoto(d.photo)); upqPaint(); }
+    else if (d.type === 'upq-stage' && d.id) { upqProgSet(String(d.id), String(d.stage || ''), null, 0, true); upqPaint(); }   // 1.31.0
     else if (d.type === 'upq-finish') { upqFinishToast(d.done, d.failed); upqPaint(); }
     else if (d.type === 'open-album') openAlbum();
     else if (d.type === 'open-events') openEvents(/^\d{4}-\d{2}-\d{2}$/.test(d.date || '') ? d.date : todayStr(), null, false, 'ev');   // 일정 바뀜 알림(1.11.0)

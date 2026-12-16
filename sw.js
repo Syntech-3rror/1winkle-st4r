@@ -6,7 +6,7 @@ const CHANNEL = 'prod';
 const CH = CHANNEL === 'beta'
   ? { beta:true, cache:'babylog-beta-v', upqDb:'babylog-beta', photoCache:'babylog-photos-beta-v1' }
   : { beta:false, cache:'babylog-v', upqDb:'babylog', photoCache:'babylog-photos-v1' };
-const CACHE = CH.cache + '1.30.0';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
+const CACHE = CH.cache + '1.31.0';   // 운영은 'babylog-v<버전>'. 버전을 올릴 때 이 숫자를 바꿈
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './badge-96.png'];
 
 self.addEventListener('install', (event) => {
@@ -318,11 +318,13 @@ async function upqSend(it, cfg, env) {
     id:it.id, date:it.date, time:it.time, memo:it.memo || '', name:it.name, mime:it.mime, w:it.w, h:it.h, size:it.size, createdAt:it.createdAt,
     original:await upqB64(it.file), view:await upqB64(it.view), thumb:await upqB64(it.thumb),
   };
+  const body = JSON.stringify({ action:'photoAdd', code:cfg.code, v:env.v, photo });
+  if (env.prog) env.prog(it, 'one', null, body.length);   // 1.31.0: one step, no byte count (an upload listener on a script request would need a CORS preflight)
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 240000);
   let res;
   try {
-    res = await fetch(cfg.apiUrl, { method:'POST', body:JSON.stringify({ action:'photoAdd', code:cfg.code, v:env.v, photo }), signal:ctrl.signal, redirect:'follow' });
+    res = await fetch(cfg.apiUrl, { method:'POST', body, signal:ctrl.signal, redirect:'follow' });
   } catch (e) { throw upqErr('network'); } finally { clearTimeout(timer); }
   let data;
   try { data = await res.json(); } catch (e) { throw upqErr('network'); }
@@ -349,6 +351,7 @@ async function upqPost(cfg, env, action, body, ms) {
 }
 async function upqSendDirect(it, cfg, env) {
   if (!it.smallDone) {
+    if (env.prog) env.prog(it, 'small', null, it.view.size + it.thumb.size);   // 1.31.0: step 1, size only (script request, no byte count)
     const photo = { id:it.id, date:it.date, time:it.time, memo:it.memo || '', name:it.name, mime:it.mime, w:it.w, h:it.h, size:it.file.size, createdAt:it.createdAt,
       view:await upqB64(it.view), thumb:await upqB64(it.thumb) };
     const data = await upqPost(cfg, env, 'photoAddSmall', { photo }, 120000);
@@ -420,6 +423,9 @@ async function upqDriveId(r) {
 async function upqPutOrig(it, cfg, env) {
   const size = it.file.size;
   const drop = async () => { Object.assign(it, { sess:'', sessAt:0, putAt:0 }); await upqPatch(it.id, { sess:'', sessAt:0, putAt:0 }); };
+  let stage = it.putAt ? 'resume' : 'orig';   // 1.31.0: 'resume' while asking Drive and when it goes on from the byte Drive has
+  const prog = (sent) => { if (env.prog) env.prog(it, stage, sent, size); };   // 1.31.0: step 2, bytes Drive has (from) plus bytes sent now
+  prog(it.putAt ? null : 0);   // resuming: the start is known only after asking Drive
   let url = await upqSession(it, cfg, env), from = 0;
   if (it.putAt) {
     let r;
@@ -429,7 +435,7 @@ async function upqPutOrig(it, cfg, env) {
     if (!r) {   // status query failed: offline, or the browser may refuse this request (CORS). If online, start over with a new session
       if (self.navigator && self.navigator.onLine === false) throw upqErr('network');
       await drop(); url = await upqSession(it, cfg, env);
-    } else if (r.ok) return upqDriveId(r);
+    } else if (r.ok) { prog(size); return upqDriveId(r); }
     else {
       const m = r.status === 308 ? /^bytes=0-(\d+)$/.exec(r.headers.get('Range') || '') : null;
       if (m && Number(m[1]) + 1 < size) from = Number(m[1]) + 1;
@@ -437,6 +443,8 @@ async function upqPutOrig(it, cfg, env) {
       else throw upqErr(`drive_${r.status}`);
     }
   }
+  if (!from) stage = 'orig';   // starting over from 0 is not a resume
+  prog(from);
   it.putAt = Date.now();
   await upqPatch(it.id, { putAt:it.putAt });
   const headers = { 'Content-Type':it.mime || 'image/jpeg' };
@@ -444,18 +452,37 @@ async function upqPutOrig(it, cfg, env) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), Math.max(240000, (size - from) / 16));   // slow networks: at least about 16KB/s
   let r;
-  try { r = await fetch(url, { method:'PUT', body:from ? it.file.slice(from) : it.file, headers, signal:ctrl.signal }); }
+  try { r = await upqPutBody(url, from ? it.file.slice(from) : it.file, headers, ctrl.signal, env.prog ? (n) => prog(from + n) : null); }
   catch (e) { throw upqErr('network'); } finally { clearTimeout(timer); }
-  if (r.ok) return upqDriveId(r);
+  if (r.ok) { prog(size); return upqDriveId(r); }
   if (r.status === 308) throw upqErr('network');   // not all bytes arrived: ask again next time
   if (r.status >= 400 && r.status < 500) await drop();   // session gone or refused: a new one next time
   throw upqErr(`drive_${r.status}`);
+}
+// 1.31.0: PUT with upload progress (onUp(bytes of this body sent)) where XMLHttpRequest exists (the page). The service worker has none: plain fetch.
+// Drive PUTs get a CORS preflight anyway, so the upload listener adds no request. The answer looks like fetch's (ok, status, headers.get, json)
+function upqPutBody(url, body, headers, signal, onUp) {
+  if (!onUp || typeof XMLHttpRequest === 'undefined') return fetch(url, { method:'PUT', body, headers, signal });
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    const fail = () => reject(new Error('network'));
+    x.open('PUT', url);
+    Object.keys(headers).forEach((k) => x.setRequestHeader(k, headers[k]));
+    x.upload.onprogress = (e) => onUp(e.loaded);
+    x.onload = () => resolve({ ok:x.status >= 200 && x.status < 300, status:x.status, headers:{ get:(k) => x.getResponseHeader(k) }, json:async () => JSON.parse(x.responseText) });
+    x.onerror = x.onabort = x.ontimeout = fail;
+    if (signal.aborted) { fail(); return; }
+    signal.addEventListener('abort', () => x.abort(), { once:true });
+    x.send(body);
+  });
 }
 /* ---------- 1.30.0 direct upload end ---------- */
 const upqSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* 큐 올리기. env: { owner, v, small(blob)→{view, thumb, w, h}|null 또는 없음, deadline(그 뒤로는 새로 안 맡음, 0이면 없음),
    keepGoing()→false면 새로 안 맡음, onDone(data, it), onChange(), visible()→Promise<bool>, notify(title, body), finishedHere(stats, failed),
-   onSmall(data, it): 1.30.0, the photo row exists (view and thumb) while its original is still uploading }
+   onSmall(data, it): 1.30.0, the photo row exists (view and thumb) while its original is still uploading,
+   prog(it, stage, sent, total): 1.31.0, stage 'small' (view and thumb), 'orig' (original to Drive), 'resume' (original, going on after a cut), 'one' (the usual photoAdd), '' when this try ends.
+   sent is bytes so far or null when unknown, total is bytes of the step }
    돌려줌: { left(아직 기다리는 장수), offline } */
 async function upqRun(env) {
   const cfg = await upqKv('cfg');
@@ -490,6 +517,7 @@ async function upqRun(env) {
         if (hard) await upqCount('fail');
       } finally {
         clearInterval(beat);
+        if (env.prog) env.prog(it, '', null, 0);
         if (env.onChange) env.onChange();
       }
     }
@@ -549,11 +577,18 @@ async function swPhotoDone(data, it) {
   } catch (e) { /* 그만 */ }
   (await swWindows()).forEach((w) => w.postMessage({ type:'upq-done', photo:data.photo }));
 }
+// 1.31.0: tell open windows when a photo's step starts or ends. No byte counts here (fetch gives no upload progress)
+const swStage = new Map();
+function swProg(it, stage) {
+  if ((swStage.get(it.id) || '') === (stage || '')) return;
+  if (stage) swStage.set(it.id, stage); else swStage.delete(it.id);
+  swWindows().then((ws) => ws.forEach((w) => w.postMessage({ type:'upq-stage', id:it.id, stage:stage || '' }))).catch(() => {});
+}
 async function swPhotos() {
   const budget = Number(await upqKv('upqBudget').catch(() => 0)) || SW_UPQ_BUDGET;   // 시험에서만 kv로 줄임
   const r = await upqRun({
     owner:`sw-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, v:CACHE.replace(CH.cache, ''),
-    small:swCanSmall ? swSmall : null, deadline:Date.now() + budget, onDone:swPhotoDone, onSmall:swPhotoDone,
+    small:swCanSmall ? swSmall : null, deadline:Date.now() + budget, onDone:swPhotoDone, onSmall:swPhotoDone, prog:swProg,
     visible:async () => (await swWindows()).some((w) => w.visibilityState === 'visible'),
     notify:(title, body) => (!CH.beta && self.Notification && Notification.permission === 'granted'
       ? self.registration.showNotification(title, { body, tag:'babylog-photos', icon:'icon-192.png', badge:'badge-96.png', data:{ url:self.registration.scope, album:true } }) : null),
