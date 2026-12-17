@@ -253,6 +253,9 @@ svg{display:block}
 .abadge{position:absolute;left:5px;bottom:5px;padding:0 8px;border-radius:999px;font-size:12px;line-height:20px;color:#fff;background:rgba(0,0,0,.62)}
 .ptile.dup[data-dup="del"] .abadge{background:#C23B33}
 .adup .amon{margin-top:14px}
+/* 1.36.0 day headers: one thin line at 7 and 10 columns, so days with one photo do not fill the screen with headers */
+.album[data-cols="7"] .aday,.album[data-cols="10"] .aday{margin:8px 2px 3px;font-size:12px;line-height:1.3}
+.album[data-cols="7"] .aday small,.album[data-cols="10"] .aday small{font-size:11px}
 .afoot .del.fill{flex:1;min-width:0}
 /* 1.34.1 album gestures: long press and drag to select, pinch for 3, 5, 7, 10 columns (--acols, data-cols on .album) */
 .album{touch-action:pan-y}
@@ -319,6 +322,7 @@ svg{display:block}
 .pv-acts{display:flex;gap:6px}
 .pv-acts>*{flex:1;height:44px;border-radius:14px;display:grid;place-items:center;background:rgba(255,255,255,.1);color:inherit;font-size:14px;text-decoration:none}
 .pv-acts .pv-del{color:#FF9B93}
+.pv-acts .pv-rot{flex:none;width:48px;font-size:22px;line-height:1}/* 1.36.0 rotate buttons */
 .pv-acts .pv-del.armed{background:var(--danger);color:#fff}
 .pv.bare .pv-top,.pv.bare .pv-bottom{visibility:hidden}
 .pv-edit{margin:0 -12px calc(-10px - env(safe-area-inset-bottom));padding:14px 16px calc(12px + env(safe-area-inset-bottom));border-radius:22px 22px 0 0;background:var(--surface);color:var(--ink)}
@@ -977,7 +981,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.34.1';
+const VERSION = '1.36.0';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -1328,7 +1332,7 @@ const connected = () => !PREVIEW && !!cfg.apiUrl && !!cfg.code;
 let syncing = false, syncAgain = false, syncError = '', syncTimer = 0;
 // 1.25.2: 마지막 동기화 오류. syncFail은 전체 실패(syncError와 같이), syncWarn은 부가 단계만 실패(기록 동기화는 끝남). { step, code, at }
 let syncFail = null, syncWarn = null;
-const SYNC_STEPS = { batch:'기록 올리기', sync:'기록 받기', photoRep:'달력 대표 사진', photoPos:'사진 위치', events:'일정', meals:'이유식 식단', noise:'백색소음 링크', foods:'이유식 메뉴' };
+const SYNC_STEPS = { batch:'기록 올리기', sync:'기록 받기', photoRep:'달력 대표 사진', photoPos:'사진 위치', photoRot:'사진 회전', events:'일정', meals:'이유식 식단', noise:'백색소음 링크', foods:'이유식 메뉴' };
 // 예외의 오류 이름: 서버와 연결 오류는 문자열 code. 그 밖(숫자 code의 DOMException, code 없음)은 앱 안 오류로 'app_<이름>'
 const errCode = (e) => (e && typeof e.code === 'string' && e.code ? e.code : `app_${String((e && e.name) || 'error').slice(0, 30)}`);
 // 화면에 보일 오류 이름: 길면 자르고, id처럼 긴 글자 덩어리는 가림(서버 오류 글에 파일이나 시트 id가 섞여 와도 안 보이게)
@@ -1336,7 +1340,7 @@ const errShow = (c) => String(c || '').replace(/[A-Za-z0-9_-]{25,}/g, '…').sli
 
 // 일시 오류(잠금 대기 초과, 시간 초과, 응답이 깨짐)는 1초 뒤 한 번만 다시 보냄(1.25.2).
 // 같은 값을 덮어쓰거나 읽기만 하는 요청만. photoAdd(사진 큐가 따로 다룸), 지우기, 알림 쪽은 안 함
-const API_RETRY = new Set(['ping', 'sync', 'batch', 'prefs', 'photos', 'photoRep', 'photoPos', 'eventBatch', 'mealBatch', 'recLog']);
+const API_RETRY = new Set(['ping', 'sync', 'batch', 'prefs', 'photos', 'photoRep', 'photoPos', 'photoRot', 'eventBatch', 'mealBatch', 'recLog']);
 const apiRetryable = (code) => code === 'bad_response' || /lock|잠금|timed out|시간/i.test(String(code || ''));
 async function api(action, payload, conf, timeoutMs) {
   try { return await apiOnce(action, payload, conf, timeoutMs); }
@@ -1421,6 +1425,10 @@ async function sync() {
     if (Object.keys(calPosOutbox).length && photoRepOn !== 'no' && photoRepPosOn !== 'no') {
       await side('photoPos', async () => { try { await sendCalPos(); } catch (e) { if (e.code === 'unknown_action') posOld = true; else throw e; } });
     }
+    let rotOld = false;   // 1.36.0: a script without photoRot keeps rotations on this phone only (rotLocal), with no warning
+    if (Object.keys(rotOutbox).length && photoRotOn !== 'no') {
+      await side('photoRot', async () => { try { await sendRots(); } catch (e) { if (e.code === 'unknown_action') rotOld = true; else throw e; } });
+    }
     stage = 'sync';
     const act = activeFever();
     const from = act && act.start.date < addDays(view, -2) && view === todayStr() ? act.start.date : addDays(view, -2), to = view;
@@ -1489,6 +1497,26 @@ async function sync() {
       if (Object.keys(calPosOutbox).length) syncAgain = true;
     } else calZoom = {};
     saveCalRep();
+    // 1.36.0 rotation: a script that does not know it (no photoRot in sync, or unknown_action) keeps unsent rotations on this phone
+    if (rotOld || res.photosVer === undefined || res.photoRot !== true) {
+      photoRotOn = 'no';
+      rotToLocal();
+    } else if (photoRotOn !== 'yes') {
+      // the script was just updated: get the list once (an old list has no rot), then send this phone's rotations
+      // (only for photos still there with no rotation on the sheet). Moved to the outbox, this phone's values are cleared
+      if (!listFresh) {
+        const r2 = await api('photos');
+        if (Array.isArray(r2.photos)) { setPhotos(r2.photos.map(normPhoto).filter((x) => x.id)); photosVer = r2.photosVer; listFresh = true; }
+      }
+      Object.keys(rotLocal).forEach((id) => {
+        const p = photos.find((x) => x.id === id), r = cleanRot(rotLocal[id]);
+        if (p && r && !hasOwn(rotOutbox, id) && !p.rot) rotOutbox[id] = r;
+      });
+      rotLocal = {};
+      photoRotOn = 'yes';
+      if (Object.keys(rotOutbox).length) syncAgain = true;
+    } else rotLocal = {};
+    saveRot();
     savePhotos();
     const hadRepeat = eventRepeat === 'yes';
     if (evOld || res.eventsVer === undefined) { eventSupport = 'no'; eventRepeat = 'no'; }
@@ -1548,7 +1576,7 @@ async function sync() {
 function updatePill() {
   const pill = $('#syncPill');
   let s = 'local', text = '이 폰에만 저장';
-  const n = outbox.length + eventOutbox.length + mealOutbox.length + Object.keys(calRepOutbox).length + Object.keys(calPosOutbox).length;   // 일정, 식단, 달력 대표 사진(1.25.0, 날짜마다)과 사진 위치(1.26.0, 사진마다) 대기분도 같이
+  const n = outbox.length + eventOutbox.length + mealOutbox.length + Object.keys(calRepOutbox).length + Object.keys(calPosOutbox).length + Object.keys(rotOutbox).length;   // 1.36.0: rotations too. 일정, 식단, 달력 대표 사진(1.25.0, 날짜마다)과 사진 위치(1.26.0, 사진마다) 대기분도 같이
   if (PREVIEW) { s = 'local'; text = '미리보기'; }
   else if (!connected()) { s = 'local'; text = n ? `이 폰에만 저장, ${n}건` : '이 폰에만 저장'; }
   else if (syncing) { s = 'busy'; text = '업데이트 중'; }
@@ -4946,11 +4974,12 @@ function repPosBox(d, rep) {
     if (!u) return;
     frame.style.backgroundImage = `url('${u}')`;
     const im = new Image();
-    im.onload = () => { nat = { w:im.naturalWidth, h:im.naturalHeight }; if (nat.w && nat.h) phAR.set(rep.id, nat.w / nat.h); paint(); };
+    const turned = rotOf(rep) % 180 && u !== purl.get(`t/${rep.id}`);   // review 2: a failed turn falls back to the unturned thumbnail
+    im.onload = () => { nat = { w:im.naturalWidth, h:im.naturalHeight }; if (nat.w && nat.h) phAR.set(rep.id, turned ? nat.h / nat.w : nat.w / nat.h); paint(); };   // 1.36.0: phAR keeps the unturned ratio
     im.src = u;
   };
-  const u0 = purl.get(`t/${rep.id}`);
-  if (u0) setSrc(u0); else photoSrc('t', rep).then(setSrc);
+  const u0 = rotNow(rep);   // 1.36.0: turned copy when rotated
+  if (u0) setSrc(u0); else rotThumb(rep).then(setSrc);
   // 확대 z에서 사진이 보이는 크기(px): cover 크기 x z(zoomSize와 같은 계산). 사진 크기를 모르면 null
   const disp = (z) => {
     const a = ar(), w = frame.clientWidth || FW, hh = frame.clientHeight || FH;
@@ -5150,7 +5179,7 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
       const rep = phOn ? calPhotoOf(d) : null;
       const cls = ['cal-day', d.slice(0, 7) !== mon ? 'other' : d < t ? 'gone' : '', d === t ? 'today' : '', d === sel ? 'sel' : '', wd === 0 ? 'sun' : wd === 6 ? 'sat' : '', rep ? 'ph' : phDays.has(d) ? 'pho' : ''].filter(Boolean).join(' ');   // 지난 날은 gone(.past는 글자를 다 회색으로 덮어서)
       const label = `${evDayLong(d)}${day.length ? `, 일정 ${day.length}개: ${day.map((e) => e.title).join(', ')}` : ''}`;
-      const u = rep ? purl.get(`t/${rep.id}`) : '';   // 이미 받아 둔 썸네일은 바로, 아니면 그린 뒤 캐시나 photoThumbs로
+      const u = rep ? rotNow(rep) : '';   // 이미 받아 둔 썸네일은 바로, 아니면 그린 뒤 캐시나 photoThumbs로. 1.36.0: turned copy when rotated
       if (rep && !u) phLoad.push([d, rep]);
       const pos = rep ? calPosOf(d, rep) : '';   // 대표 위치(1.26.0): 칸에 보일 부분
       const z = posXY(pos)[2];   // 확대(1.28.0): 칸 크기를 잰 뒤 background-size를 정함(아래 zoomCells)
@@ -5180,7 +5209,7 @@ function openEvents(selDate, monthKey, reuse, modeArg) {
     paintHead();
     zoomCells(body);
     const shown = mon;
-    const jobs = phLoad.map(([d, p]) => photoSrc('t', p, d.slice(0, 7) === shown ? 0 : 1).then((src) => {   // 보는 달 칸 먼저(1.28.0)
+    const jobs = phLoad.map(([d, p]) => rotThumb(p, d.slice(0, 7) === shown ? 0 : 1).then((src) => {   // 보는 달 칸 먼저(1.28.0)
       const now = calPhotoOf(d), c = src && now && now.id === p.id && body.querySelector(`.cal-day.ph[data-d="${d}"]`);   // 그사이 대표를 바꿨으면 안 씀
       if (c) c.style.backgroundImage = `url('${src}')`;
     }));
@@ -6746,6 +6775,16 @@ let photoRepPosOn = PREVIEW ? 'yes' : store.get('photoRepPosOn', '');   // 'yes'
 // 위치(가로,세로)만 시트에 보내고 확대까지 든 값은 이 폰 calZoom {사진 id: pos}에만. 시트의 가로,세로가 그 값과 같을 때만 이 폰 확대를 보여 줌
 let calZoom = plainObj(PREVIEW ? null : store.get('calZoom', {}));
 let photoZoomOn = PREVIEW ? 'yes' : store.get('photoZoomOn', '');   // 'yes' 연결 코드가 앎, 'no' 모름, '' 아직 모름
+// 1.36.0 rotation: how a photo is turned on screen (0, 90, 180, 270 clockwise). The files are not changed.
+// Shared through sheet column P '회전' (photos' rot). Unsent rotations: rotOutbox {photo id: rot} (last one per photo), sent by photoRot on the next sync.
+// A script that does not know it (photoRotOn 'no'): this phone's rotLocal {photo id: rot} only
+let rotOutbox = plainObj(PREVIEW ? null : store.get('photoRotOutbox', {}));
+let rotLocal = plainObj(PREVIEW ? null : store.get('photoRotLocal', {}));
+let photoRotOn = PREVIEW ? 'yes' : store.get('photoRotOn', '');   // 'yes' the script knows, 'no' it does not, '' not known yet
+const saveRot = () => {
+  if (PREVIEW) return;
+  store.set('photoRotOutbox', rotOutbox); store.set('photoRotLocal', rotLocal); store.set('photoRotOn', photoRotOn);
+};
 const saveCalRep = () => {
   if (PREVIEW) return;
   store.set('calPhotos', calPhotos); store.set('calRepOutbox', calRepOutbox); store.set('photoRepOn', photoRepOn);
@@ -6783,7 +6822,7 @@ const sameXY = (a, b) => { const p = posXY(a), q = posXY(b); return p[0] === q[0
 // 확대한 사진이 틀(달력 칸, 미리보기)에 보이는 크기: cover 크기 x 확대. ar은 사진 가로/세로, cr은 틀 가로/세로
 // 사진이 틀보다 납작하면(ar >= cr) 높이에 맞춰 cover이니 높이를 확대%로, 아니면 너비를 확대%로(background-size % 는 틀 크기 기준이라 틀 크기가 바뀌어도 맞음)
 const zoomSize = (z, ar, cr) => (z > 100 && ar > 0 && cr > 0 ? (ar >= cr ? `auto ${z}%` : `${z}% auto`) : '');
-const photoAR = (p) => (p && phAR.get(p.id)) || (p && p.w > 0 && p.h > 0 ? p.w / p.h : 0);   // 받아 둔 썸네일 비율이 먼저(실제로 그리는 그림), 없으면 사진 정보의 크기
+const photoAR = (p) => { const a = (p && phAR.get(p.id)) || (p && p.w > 0 && p.h > 0 ? p.w / p.h : 0); return a && rotOf(p) % 180 ? 1 / a : a; };   // 받아 둔 썸네일 비율이 먼저(실제로 그리는 그림), 없으면 사진 정보의 크기. 1.36.0: turned 90 or 270, width and height swap
 const phAR = new Map();   // 썸네일에서 읽은 가로/세로(사진 id)
 // 그 사진(p)의 위치: 못 보낸 위치 > (연결 코드가 모르거나 아직 모를 때) 이 폰 값 > 시트 값. d는 안 씀(위치는 사진마다)
 const calPosOf = (d, p) => {
@@ -6858,7 +6897,91 @@ function calPhotoPrune() {   // 사진 목록이 바뀔 때 없는 사진을 가
   Object.keys(calPhotos).forEach((d) => { if (!photoAt(d, calPhotos[d])) { delete calPhotos[d]; changed = true; } });
   Object.keys(calPos).forEach((id) => { if (!photos.some((p) => p.id === id)) { delete calPos[id]; changed = true; } });
   Object.keys(calZoom).forEach((id) => { if (!photos.some((p) => p.id === id)) { delete calZoom[id]; changed = true; } });
-  if (changed && !PREVIEW) { store.set('calPhotos', calPhotos); store.set('calPos', calPos); store.set('calZoom', calZoom); }
+  Object.keys(rotLocal).forEach((id) => { if (!photos.some((p) => p.id === id)) { delete rotLocal[id]; changed = true; } });   // 1.36.0
+  if (changed && !PREVIEW) { store.set('calPhotos', calPhotos); store.set('calPos', calPos); store.set('calZoom', calZoom); store.set('photoRotLocal', rotLocal); }
+}
+// 1.36.0 rotation, same rule as the script's cleanRot_: 0, 90, 180 or 270. '-90' or 450 are turned into that range, anything else is 0
+const cleanRot = (v) => {
+  const s = String(v === null || v === undefined ? '' : v).trim();
+  if (!/^-?[0-9]{1,4}$/.test(s)) return 0;
+  const n = ((Number(s) % 360) + 360) % 360;
+  return n % 90 === 0 ? n : 0;
+};
+// Rotation of photo p: unsent > (script does not know it or not known yet) this phone's value > sheet
+const rotOf = (p) => {
+  if (!p) return 0;
+  if (hasOwn(rotOutbox, p.id)) return cleanRot(rotOutbox[p.id]);
+  if (photoRotOn !== 'yes' && hasOwn(rotLocal, p.id)) return cleanRot(rotLocal[p.id]);
+  return cleanRot(p.rot);
+};
+// Turn a photo: the screen at once, the sheet on the next sync (photoRot). A script that does not know it: this phone only
+function setPhotoRot(p, rot) {
+  if (!p) return;
+  const r = cleanRot(rot);
+  if (photoRotOn === 'no') rotLocal[p.id] = r;
+  else { rotOutbox[p.id] = r; delete rotLocal[p.id]; scheduleSync(); }
+  saveRot(); updatePill();
+}
+// Send unsent rotations (one photoRot per photo). A deleted photo (bad_id) is dropped. unknown_action and network errors go to the caller
+async function sendRots() {
+  for (const id of Object.keys(rotOutbox)) {
+    const r = cleanRot(rotOutbox[id]);
+    try {
+      const res = await api('photoRot', { id, rot:r });
+      const got = res && res.rot !== undefined ? cleanRot(res.rot) : r;
+      photos.forEach((p) => { if (p.id === id) p.rot = got; });   // right on screen before the new list comes
+    } catch (e) {
+      if (e.code !== 'bad_id') throw e;
+    }
+    if (hasOwn(rotOutbox, id) && cleanRot(rotOutbox[id]) === r) delete rotOutbox[id];   // turned again while sending: keep
+    saveRot();
+  }
+}
+// Unsent rotations become this phone's values (a script that does not know rotation)
+function rotToLocal() {
+  Object.keys(rotOutbox).forEach((id) => { rotLocal[id] = cleanRot(rotOutbox[id]); });
+  rotOutbox = {};
+}
+// Turned thumbnails for places drawn as a CSS background (calendar cells, cover preview): a canvas copy per photo and angle (rotUrl 'id:rot').
+// Positions and zoom then apply to the turned picture
+const rotUrl = new Map(), rotJobs = new Map();
+const rotNow = (p) => { const r = rotOf(p); return r ? rotUrl.get(`${p.id}:${r}`) || '' : purl.get(`t/${p.id}`) || ''; };
+function turnImage(u, r) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      try {
+        const w = im.naturalWidth, hh = im.naturalHeight, odd = r % 180 !== 0;
+        const cv = document.createElement('canvas');
+        cv.width = odd ? hh : w; cv.height = odd ? w : hh;
+        const g = cv.getContext('2d');
+        g.translate(cv.width / 2, cv.height / 2); g.rotate(r * Math.PI / 180); g.drawImage(im, -w / 2, -hh / 2);
+        cv.toBlob((b) => resolve(b ? URL.createObjectURL(b) : null), 'image/jpeg', 0.9);
+      } catch (e) { resolve(null); }   // could not draw: null, the caller shows the picture as it is
+    };
+    im.onerror = () => resolve(null);
+    im.src = u;
+  });
+}
+function rotThumb(p, pri) {
+  const r = rotOf(p), base = photoSrc('t', p, pri);
+  if (!r) return base;
+  const k = `${p.id}:${r}`;
+  if (rotUrl.has(k)) return Promise.resolve(rotUrl.get(k));
+  if (rotJobs.has(k)) return rotJobs.get(k);
+  // Review 2: a failed turn is not cached under the turned key. This time the unturned thumbnail is shown, the next paint tries again
+  const job = base.then((u) => (u ? turnImage(u, r).then((x) => { if (x) rotUrl.set(k, x); return x || u; }) : null)).then((x) => { rotJobs.delete(k); return x; }, () => { rotJobs.delete(k); return null; });
+  rotJobs.set(k, job);
+  return job;
+}
+// Tiles turn with CSS (square tiles, so a turned cover still fills them)
+const tileRot = (b) => { const img = b._p && b.querySelector('img'); if (img) { const r = rotOf(b._p); img.style.transform = r ? `rotate(${r}deg)` : ''; } };
+// After turning in the viewer: tiles on screen, the home strip, the day sheet row and the calendar
+function rotRefresh(id) {
+  document.querySelectorAll('.ptile[data-pid]').forEach((b) => { if (b.dataset.pid === id) tileRot(b); });
+  picsSig = ''; renderPics();
+  if (dayPhRedraw) dayPhRedraw();
+  if (sheet && sheet.box._cal && sheet.box._repaint) sheet.box._repaint();
 }
 const savePhotos = () => {
   if (PREVIEW) return;
@@ -6875,6 +6998,7 @@ function normPhoto(p) {
     orig:String(p.orig || ''), view:String(p.view || ''), thumb:String(p.thumb || ''),
     createdAt:String(p.createdAt || ''), updatedAt:String(p.updatedAt || ''), rep:p.rep === true,   // rep: 시트 N열 '대표'(1.25.0)
     repPos:cleanPos(p.repPos),   // repPos: 시트 O열 '사진 위치'(사진마다, 1.26.0, 1.28.0부터 확대도)
+    rot:cleanRot(p.rot),   // rot: sheet column P '회전' (1.36.0)
   };
 }
 function setPhotos(list) {
@@ -6923,6 +7047,7 @@ async function pdrop(id) {
     if (u) { URL.revokeObjectURL(u); purl.delete(k); }
     pmem.delete(k);
   });
+  [90, 180, 270].forEach((r) => { const u = rotUrl.get(`${id}:${r}`); if (u) { URL.revokeObjectURL(u); rotUrl.delete(`${id}:${r}`); } });   // 1.36.0 turned copies
   const c = await pcache();
   if (c) { try { await c.delete(pck(`t/${id}`)); await c.delete(pck(`v/${id}`)); } catch (e) {} }
 }
@@ -7938,6 +8063,7 @@ function photoTile(p, onOpen, io) {
   const img = h('img', { alt:'', decoding:'async' });
   img.addEventListener('load', () => img.classList.add('ok'));
   b.appendChild(img);
+  b._p = p; b.dataset.pid = p.id; tileRot(b);   // 1.36.0 rotation
   const pri = () => { const r = b.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.height > 0 ? 0 : 2; };   // 화면에 보이는 타일 먼저(1.28.0)
   b._load = () => photoSrc('t', p, pri).then((u) => { if (u) img.src = u; });
   if (io) io.observe(b); else b._load();
@@ -7949,7 +8075,7 @@ function renderPics() {
   const sec = $('#pics');
   if (!sec) return;
   const list = photosOn(view);
-  const sig = [view, todayStr(), photoSupport, list.map((p) => `${p.id}:${p.updatedAt}:${p.memo}`).join(',')].join('|');
+  const sig = [view, todayStr(), photoSupport, list.map((p) => `${p.id}:${p.updatedAt}:${p.memo}:${rotOf(p)}`).join(',')].join('|');
   if (sig === picsSig) return;
   picsSig = sig;
   sec.innerHTML = `<div class="pics-head"><h2>사진${list.length ? ` <small>${list.length}장</small>` : ''}</h2><button class="link-btn" type="button" data-act="album">앨범${icon('right')}</button></div>`;
@@ -7997,7 +8123,15 @@ async function photoDeleteMany(ids, onProg) {
 function openAlbum() {
   const body = h('div', { class:'album' });
   const foot = h('footer', { class:'sheet-foot afoot', hidden:true });
-  // 1.34.0: mode '' is the month grid, 'sel' picks photos to delete, 'dup' shows duplicate groups.
+  // 1.36.0 the grid ('' and 'sel') is grouped by day, newest first: one header per date ('12월 17일 (수)', the year only when it is not this year)
+  // with that day's photo count. Tiles stay in photosDesc order, so selTiles and the drag range follow photo order across the headers
+  const dayCounts = (all) => { const c = new Map(); all.forEach((p) => c.set(p.date, (c.get(p.date) || 0) + 1)); return c; };
+  const dayHead = (d, n) => {
+    const x = parseD(d);
+    const t = isNaN(x) ? d : `${d.slice(0, 4) === todayStr().slice(0, 4) ? '' : `${x.getFullYear()}년 `}${x.getMonth() + 1}월 ${x.getDate()}일 (${WEEK[x.getDay()]})`;
+    return h('h3', { class:'amon aday' }, `${esc(t)} <small>${n}장</small>`);
+  };
+  // 1.34.0: mode '' is the day grid, 'sel' picks photos to delete, 'dup' shows duplicate groups.
   // picked: ids picked in 'sel'. dupDel: id -> true (delete) or false (keep) in 'dup'. busy: a delete is running
   const st = { mode:'', picked:new Set(), dupDel:new Map(), busy:false };
   // 1.34.1 grid columns by pinch: 3, 5, 7, 10, remembered on this phone only (store albumCols). 'dup' stays at 3
@@ -8066,13 +8200,12 @@ function openAlbum() {
     }));
     selTiles = []; selIndex = new Map();
     selPaint = () => { paintHead(); paintFoot(); };
-    let month = '', grid = null;
+    const cnt = dayCounts(all);
+    let day = null, grid = null;
     all.forEach((p) => {
-      const m = p.date.slice(0, 7);
-      if (m !== month) {
-        month = m;
-        const n = all.filter((x) => x.date.startsWith(m)).length;
-        body.appendChild(h('h3', { class:'amon' }, `${Number(m.slice(0, 4))}년 ${Number(m.slice(5, 7))}월 <small>${n}장</small>`));
+      if (p.date !== day) {
+        day = p.date;
+        body.appendChild(dayHead(day, cnt.get(day)));
         grid = h('div', { class:'agrid' });
         body.appendChild(grid);
       }
@@ -8180,13 +8313,12 @@ function openAlbum() {
     dupB.addEventListener('click', () => setMode('dup'));
     tools.append(selB, dupB);
     body.appendChild(tools);
-    let month = '', grid = null;
+    const cnt = dayCounts(all);
+    let day = null, grid = null;
     all.forEach((p, i) => {
-      const m = p.date.slice(0, 7);
-      if (m !== month) {
-        month = m;
-        const n = all.filter((x) => x.date.startsWith(m)).length;
-        body.appendChild(h('h3', { class:'amon' }, `${Number(m.slice(0, 4))}년 ${Number(m.slice(5, 7))}월 <small>${n}장</small>`));
+      if (p.date !== day) {
+        day = p.date;
+        body.appendChild(dayHead(day, cnt.get(day)));
         grid = h('div', { class:'agrid' });
         body.appendChild(grid);
       }
@@ -8202,7 +8334,7 @@ function openAlbum() {
   function paintCols() { const n = st.mode === 'dup' ? 3 : st.cols; body.style.setProperty('--acols', String(n)); body.dataset.cols = String(n); }
   const EDGE = 60;          // auto scroll zone in px at the top and bottom of the scroll area
   let g = null;             // one-finger press: {tid, x, y, lx, ly, id, tile, node, timer, drag, anchor, on, base, lo, hi, raf}
-  let pinch = null;         // {d0, i0}
+  let pinch = null;         // {d0, i0, ox, oy}: ox, oy is the live zoom origin in album px (1.36.0)
   let swallowUntil = 0, touchAt = 0;
   const tileAt = (x, y) => {
     const r = root();
@@ -8288,13 +8420,74 @@ function openAlbum() {
     try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) {}
     g.raf = requestAnimationFrame(tick);
   };
+  // 1.36.0 smooth pinch: while pinching, the whole album scales with the fingers (transform on .album, around the pinch centre, within one step).
+  // When the column count changes, the tiles on screen move from where they were to their new place (FLIP, 220ms ease-out);
+  // tiles that come into view fade in. Only tiles on screen are touched, so 1,000+ photos stay smooth. will-change only while moving.
+  // Rotation stays on the inner img (tileRot), FLIP is on the tile itself. prefers-reduced-motion: no animation, columns change at once.
+  const calm = () => !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  let zoomTimer = 0, flipTimer = 0, flipped = [];
+  const zoomSet = (s, ease) => {
+    clearTimeout(zoomTimer);
+    const bs = body.style;
+    if (ease && bs.transform) {   // fingers lifted: the leftover scale goes back to 1
+      bs.transition = 'transform 200ms ease-out'; bs.transform = '';
+      zoomTimer = setTimeout(() => { bs.transition = ''; bs.transformOrigin = ''; bs.willChange = ''; }, 230);
+      return;
+    }
+    bs.transition = '';
+    if (!pinch || Math.abs(s - 1) < 0.001) { bs.transform = ''; bs.transformOrigin = ''; bs.willChange = ''; return; }
+    bs.willChange = 'transform';
+    bs.transformOrigin = `${pinch.ox.toFixed(1)}px ${pinch.oy.toFixed(1)}px`;
+    bs.transform = `scale(${s.toFixed(4)})`;
+  };
+  const pinchOrigin = (x, y) => { if (!pinch) return; const b = body.getBoundingClientRect(); pinch.ox = x - b.left; pinch.oy = y - b.top; };   // album has no transform here
+  // Tiles on screen in DOM order with their rects. Rows go down in DOM order, so a binary search finds the first one
+  const shownTiles = () => {
+    const r = root();
+    if (!r) return [];
+    const all = body.querySelectorAll('.agrid .ptile');
+    const rr = r.getBoundingClientRect();
+    let lo = 0, hi = all.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (all[m].getBoundingClientRect().bottom < rr.top) lo = m + 1; else hi = m; }
+    const out = [];
+    for (let i = lo; i < all.length; i++) { const b = all[i].getBoundingClientRect(); if (b.top > rr.bottom) break; out.push([all[i], b]); }
+    return out;
+  };
+  const flipClean = () => {
+    clearTimeout(flipTimer);
+    flipped.forEach((el) => { const s = el.style; s.transition = ''; s.transform = ''; s.transformOrigin = ''; s.opacity = ''; s.willChange = ''; });
+    flipped = [];
+  };
+  const flipPlay = (before) => {
+    const now = shownTiles();
+    now.forEach(([el, b]) => {
+      const a = before.get(el), s = el.style;
+      s.willChange = 'transform, opacity';
+      if (a && b.width > 0 && b.height > 0) {
+        s.transformOrigin = '0 0';
+        s.transform = `translate(${(a.left - b.left).toFixed(1)}px, ${(a.top - b.top).toFixed(1)}px) scale(${(a.width / b.width).toFixed(4)}, ${(a.height / b.height).toFixed(4)})`;
+      } else s.opacity = '0';   // was not on screen: fade in where it is now
+    });
+    flipped = now.map(([el]) => el);
+    if (!flipped.length) return;
+    void body.offsetWidth;   // start from the old place
+    flipped.forEach((el) => { const s = el.style; s.transition = 'transform 220ms ease-out, opacity 220ms ease-out'; s.transform = ''; s.opacity = ''; });
+    flipTimer = setTimeout(flipClean, 260);
+  };
   const setCols = (n, x, y) => {
     const r = root();
-    const t = tileAt(x, y) || (r && tileAt(x, r.getBoundingClientRect().top + r.clientHeight / 2));
+    // 1.36.0 with a header per day the fingers can be over a header: then the nearest tile on screen keeps its place
+    const near = () => { let best = null, bd = Infinity; shownTiles().forEach(([el, b]) => { const d = Math.hypot(b.left + b.width / 2 - x, b.top + b.height / 2 - y); if (d < bd) { bd = d; best = el; } }); return best; };
+    const t = tileAt(x, y) || near();
     const mid = (el) => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
-    const y0 = t ? mid(t) : 0;
+    const smooth = !calm();
+    const before = new Map();
+    if (smooth) shownTiles().forEach(([el, b]) => before.set(el, b));   // where they are seen now (live scale and a running FLIP included)
+    flipClean(); zoomSet(1);
+    const y0 = t ? mid(t) : 0;   // measured without the live scale, as before 1.36.0
     st.cols = n; store.set('albumCols', n); paintCols();
     if (r && t) r.scrollTop += mid(t) - y0;   // the photo under the fingers stays where it was
+    if (smooth) flipPlay(before);
   };
   // Listeners on the scroll area (not only the grid), so a finger below a short grid still counts for a pinch
   const bindGestures = (sb) => {
@@ -8305,7 +8498,8 @@ function openAlbum() {
       if (e.touches.length === 2 && !(g && g.drag)) {
         stopPress();
         const [a, b] = e.touches;
-        pinch = { d0:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, i0:COLS.indexOf(st.cols) };
+        pinch = { d0:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, i0:COLS.indexOf(st.cols), ox:0, oy:0 };
+        zoomSet(1); pinchOrigin((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);   // 1.36.0
         if (e.cancelable) e.preventDefault();
         return;
       }
@@ -8325,20 +8519,29 @@ function openAlbum() {
         // The second finger's touchstart is not always seen (it can land while the first one already moves), so a pinch can also start here
         stopPress();
         const [a, b] = e.touches;
-        pinch = { d0:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, i0:COLS.indexOf(st.cols) };
+        pinch = { d0:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, i0:COLS.indexOf(st.cols), ox:0, oy:0 };
+        zoomSet(1); pinchOrigin((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);   // 1.36.0
       }
       if (!pinch) return;
       if (e.cancelable) e.preventDefault();
       if (e.touches.length < 2) return;
       const [a, b] = e.touches;
+      const mx = (a.clientX + b.clientX) / 2, my = (a.clientY + b.clientY) / 2;
       const ratio = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d0;
       let i = pinch.i0;
       if (ratio < 1) i += Math.floor(Math.log(ratio) / Math.log(0.75));
       else i -= Math.floor(Math.log(ratio) / Math.log(1.33));
       i = Math.max(0, Math.min(COLS.length - 1, i));
-      if (COLS[i] !== st.cols) setCols(COLS[i], (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+      if (COLS[i] !== st.cols) { setCols(COLS[i], mx, my); pinchOrigin(mx, my); }
+      if (calm()) return;
+      // 1.36.0 live scale: the finger ratio left over inside the current step (0.75 to 1.33), a small give at 3 and 10 columns
+      const k = i - pinch.i0;
+      let s = ratio / (k > 0 ? Math.pow(0.75, k) : Math.pow(1.33, -k));
+      if (s > 1 && i === 0) s = 1 + Math.min(s - 1, 0.33) * 0.3;
+      else if (s < 1 && i === COLS.length - 1) s = 1 - Math.min(1 - s, 0.25) * 0.3;
+      zoomSet(Math.min(1.33, Math.max(0.75, s)));
     }, { passive:false });
-    const pinchEnd = (e) => { if (pinch && e.touches.length < 2) { pinch = null; swallowUntil = Date.now() + 500; } };
+    const pinchEnd = (e) => { if (pinch && e.touches.length < 2) { zoomSet(1, true); pinch = null; swallowUntil = Date.now() + 500; } };
     sb.addEventListener('touchend', pinchEnd);
     sb.addEventListener('touchcancel', pinchEnd);
     sb.addEventListener('click', (e) => {
@@ -8346,7 +8549,7 @@ function openAlbum() {
     }, true);
     sb.addEventListener('contextmenu', (e) => { if (Date.now() - touchAt < 2000 && e.target.closest && e.target.closest('.agrid .ptile')) e.preventDefault(); });
   };
-  box = openSheet({ title:'앨범', iconName:'photo', color:'photo', body, footer:foot, tall:true, onClose:() => { stopPress(); pinch = null; if (io) io.disconnect(); } });
+  box = openSheet({ title:'앨범', iconName:'photo', color:'photo', body, footer:foot, tall:true, onClose:() => { stopPress(); pinch = null; flipClean(); zoomSet(1); if (io) io.disconnect(); } });
   if (root()) bindGestures(root());
   albumRedraw = draw;
   draw();
@@ -8358,6 +8561,7 @@ function closeViewer(fromPop) {
   const v = viewer;
   viewer = null;
   v.token++;
+  if (v.off) v.off();   // 1.36.0 rotation resize listener
   v.box.classList.remove('open');
   setTimeout(() => v.box.remove(), 200);
   if (!sheet) document.body.style.overflow = '';
@@ -8374,12 +8578,30 @@ function openViewer(list, index) {
   const v = { box, list:list.slice(), idx:index, pushed:false, token:0, show:null };
   viewer = v;
   let armed = false, armTimer = 0, editing = false;
+  // 1.36.0 rotation: turn counts up or down from the saved angle so the animation goes the short way.
+  // At 90 or 270 the picture is scaled so the turned box fits the stage (k from the unturned layout size)
+  let turn = 0, k = 1;
+  const rotCss = () => (turn % 360 ? `rotate(${turn}deg)${k !== 1 ? ` scale(${k})` : ''}` : '');
+  const fit = () => {
+    const w = img.offsetWidth, hh = img.offsetHeight;
+    k = Math.abs(turn % 180) === 90 && w > 0 && hh > 0 ? Math.min(stage.clientWidth / hh, stage.clientHeight / w) : 1;
+  };
+  const refit = () => { if (viewer !== v) { removeEventListener('resize', refit); return; } fit(); if (!stage.classList.contains('moving')) img.style.transform = rotCss(); };
+  addEventListener('resize', refit);
+  v.off = () => removeEventListener('resize', refit);   // closeViewer removes it, so closed viewers are not kept by the listener
+  // The size changes when the thumbnail is replaced by the view image.
+  // Review 2: the first picture of a photo gets its fit at once (k was measured on the previous picture or none), so a turned photo does not grow for 0.22s
+  let snap = false;
+  img.addEventListener('load', () => {
+    if (!snap) { refit(); return; }
+    snap = false; img.style.transition = 'none'; refit(); void img.offsetWidth; img.style.transition = '';
+  });
 
   const paintBottom = () => {
     if (editing) return;
     const p = v.list[v.idx];
     clearTimeout(armTimer); armed = false;
-    bottom.innerHTML = `${p.memo ? `<p class="pv-memo">${esc(p.memo)}</p>` : ''}<div class="pv-acts"><button type="button" data-a="edit">고치기</button>${!PREVIEW && p.orig ? `<a data-a="orig" href="https://drive.google.com/file/d/${encodeURIComponent(p.orig)}/view" target="_blank" rel="noopener">원본</a>` : ''}<button type="button" data-a="del" class="pv-del">삭제</button></div>`;
+    bottom.innerHTML = `${p.memo ? `<p class="pv-memo">${esc(p.memo)}</p>` : ''}<div class="pv-acts"><button type="button" data-a="rl" class="pv-rot" aria-label="왼쪽으로 돌리기">↺</button><button type="button" data-a="rr" class="pv-rot" aria-label="오른쪽으로 돌리기">↻</button><button type="button" data-a="edit">고치기</button>${!PREVIEW && p.orig ? `<a data-a="orig" href="https://drive.google.com/file/d/${encodeURIComponent(p.orig)}/view" target="_blank" rel="noopener">원본</a>` : ''}<button type="button" data-a="del" class="pv-del">삭제</button></div>`;
   };
   const show = async (i) => {
     if (viewer !== v || i < 0 || i >= v.list.length) return;
@@ -8393,8 +8615,10 @@ function openViewer(list, index) {
     box.querySelector('.prev').hidden = i === 0;
     box.querySelector('.next').hidden = i >= v.list.length - 1;
     paintBottom();
-    img.style.transform = '';
+    turn = rotOf(photos.find((x) => x.id === p.id) || p); fit();   // the list may hold older copies after a new photo list came
+    img.style.transition = 'none'; img.style.transform = rotCss(); void img.offsetWidth; img.style.transition = '';   // no spin when moving to another photo
     img.removeAttribute('src');
+    snap = true;
     img.classList.add('soft');
     const tu = await photoSrc('t', p);
     if (tok !== v.token) return;
@@ -8448,6 +8672,13 @@ function openViewer(list, index) {
     const b = e.target.closest('[data-a]');
     if (!b || b.dataset.a === 'orig') return;
     const p = v.list[v.idx];
+    if (b.dataset.a === 'rl' || b.dataset.a === 'rr') {   // 1.36.0: turn 90 degrees, shown at once and sent on the next sync
+      turn += b.dataset.a === 'rr' ? 90 : -90;
+      fit(); img.style.transform = rotCss();
+      setPhotoRot(p, ((turn % 360) + 360) % 360);   // turn can pass 4 digits after many taps, which cleanRot would read as 0
+      rotRefresh(p.id);
+      return;
+    }
     if (b.dataset.a === 'edit') { openEdit(p); return; }
     if (b.dataset.a !== 'del') return;
     if (!armed) {
@@ -8485,8 +8716,8 @@ function openViewer(list, index) {
       mode = Math.abs(dx) > Math.abs(dy) ? 'x' : (dy > 0 ? 'y' : 'up');
       if (mode !== 'up') { stage.classList.add('moving'); try { stage.setPointerCapture(pid); } catch (err) {} }
     }
-    if (mode === 'x') img.style.transform = `translateX(${dx}px)`;
-    else if (mode === 'y') { img.style.transform = `translateY(${Math.max(0, dy)}px)`; box.style.background = `rgba(5,7,13,${Math.max(0.3, 1 - dy / 450)})`; }
+    if (mode === 'x') img.style.transform = `translateX(${dx}px) ${rotCss()}`;
+    else if (mode === 'y') { img.style.transform = `translateY(${Math.max(0, dy)}px) ${rotCss()}`; box.style.background = `rgba(5,7,13,${Math.max(0.3, 1 - dy / 450)})`; }
   });
   const end = (e) => {
     if (e.pointerId !== pid) return;
@@ -8496,7 +8727,7 @@ function openViewer(list, index) {
     if (mode === 'x' && Math.abs(dx) > 60 && v.list[v.idx + (dx < 0 ? 1 : -1)]) show(v.idx + (dx < 0 ? 1 : -1));
     else if (mode === 'y' && dy > 110) { closeViewer(); return; }
     else if (!mode && e.type === 'pointerup' && !editing) box.classList.toggle('bare');
-    img.style.transform = '';
+    img.style.transform = rotCss();
     mode = '';
   };
   stage.addEventListener('pointerup', end);
