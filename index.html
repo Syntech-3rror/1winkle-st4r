@@ -238,7 +238,7 @@ svg{display:block}
 .album-top .chip svg{width:16px;height:16px;color:var(--photo)}
 .amon{margin:18px 2px 8px;font-size:15px;font-weight:400;color:var(--muted)}
 .amon small{margin-left:3px;font-size:13px}
-.agrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.agrid{display:grid;grid-template-columns:repeat(var(--acols,3),minmax(0,1fr));gap:4px}
 .agrid .ptile,.up-grid .ptile{width:auto;height:auto;aspect-ratio:1/1;border-radius:10px}
 /* 1.34.0 album select and duplicate modes */
 .album-tools{display:flex;flex-wrap:wrap;gap:8px;margin:8px 2px 0}
@@ -254,6 +254,18 @@ svg{display:block}
 .ptile.dup[data-dup="del"] .abadge{background:#C23B33}
 .adup .amon{margin-top:14px}
 .afoot .del.fill{flex:1;min-width:0}
+/* 1.34.1 album gestures: long press and drag to select, pinch for 3, 5, 7, 10 columns (--acols, data-cols on .album) */
+.album{touch-action:pan-y}
+.album .agrid .ptile{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.album .agrid .ptile img{pointer-events:none;-webkit-user-drag:none}
+.album[data-cols="5"] .agrid .ptile{border-radius:8px}
+.album[data-cols="7"] .agrid,.album[data-cols="10"] .agrid{gap:2px}
+.album[data-cols="7"] .agrid .ptile{border-radius:6px}
+.album[data-cols="10"] .agrid .ptile{border-radius:4px}
+.album[data-cols="5"] .ptile.sel::after{right:4px;top:4px;width:20px;height:20px}
+.album[data-cols="7"] .ptile.sel::after{right:3px;top:3px;width:16px;height:16px;box-shadow:inset 0 0 0 1.5px #fff;font-size:11px}
+.album[data-cols="10"] .ptile.sel::after{right:2px;top:2px;width:13px;height:13px;box-shadow:inset 0 0 0 1.5px #fff;font-size:9px}
+.album[data-cols="7"] .ptile.sel[aria-pressed="true"],.album[data-cols="10"] .ptile.sel[aria-pressed="true"]{outline-width:2px;outline-offset:-2px}
 .afoot .chip{height:56px;padding:0 22px;border-radius:18px;font-size:15px}
 .afoot .chip.wide{flex:1}
 .afoot-note{flex:1;min-width:0;margin:0;align-self:center;color:var(--muted);font-size:14px;line-height:1.4}
@@ -965,7 +977,7 @@ textarea.memo:focus{box-shadow:inset 0 0 0 2px var(--lamp)}
 'use strict';
 
 const PREVIEW = false;          // 미리보기용 복사본에서만 true
-const VERSION = '1.34.0';
+const VERSION = '1.34.1';
 const KEY = CH.key;   // 운영 'babylog.v1.'(맨 위 채널 설정)
 
 /* ---------- 기본 정보 ---------- */
@@ -7470,32 +7482,44 @@ async function upqSmallPage(blob) {
 }
 /* 1.33.2 make ahead: while the page sends, view and thumb for the next waiting photos (send order) are made early and written
    to the queue (upqPatch), so a worker that takes one can send at once. At most UPQ_PAR made-ahead photos nobody has taken yet.
-   One decode at a time on this page (make-ahead and workers share upqDecLock). Nothing is kept in memory past one photo.
+   Decodes on this page share one limit (make-ahead and workers, upqLocked). Nothing is kept in memory past the photos being decoded.
    A photo being made ahead that a worker takes: the worker waits for that job (upqSmallJobs) instead of decoding it again.
-   A failed make-ahead is quiet: the worker decodes it itself later and reports 'decode' as before */
-let upqDecLock = Promise.resolve(), upqPreOn = false, upqPreWake = null;
-const upqSmallJobs = new Map(), upqPreBad = new Set();
+   A failed make-ahead is quiet: the worker decodes it itself later and reports 'decode' as before.
+   1.34.1: the limit is UPQ_PAR on a device with 4+ cores and 4GB+ memory (or memory unknown), else 1 as before (phones).
+   Uploads were faster than one decode at a time, so the other workers waited for their turn to decode */
+const UPQ_DEC = navigator.hardwareConcurrency >= 4 && !(navigator.deviceMemory < 4) ? UPQ_PAR : 1;
+let upqDecN = 0, upqPreOn = false, upqPreWake = null, upqPreAgain = false;
+const upqDecQ = [], upqSmallJobs = new Map(), upqPreBad = new Set();
+// run fn when a decode slot is free (first come, first served), at most UPQ_DEC at once
 function upqLocked(fn) {
-  const job = upqDecLock.then(fn);
-  upqDecLock = job.then(() => {}, () => {});
-  return job;
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      upqDecN++;
+      Promise.resolve().then(fn).then(resolve, reject).finally(() => { upqDecN--; const next = upqDecQ.shift(); if (next) next(); });
+    };
+    if (upqDecN < UPQ_DEC) run(); else upqDecQ.push(run);
+  });
 }
 async function upqSmallShared(blob, it) {
+  if (it) upqProgSet(it.id, 'prep', null, 0, false);   // 1.34.1: '미리보기 만드는 중' while it is made or waits for a decode slot
   const pre = it && upqSmallJobs.get(it.id);
   if (pre) { const s = await pre.catch(() => null); if (s) return s; }
   return upqLocked(() => upqSmallPage(blob));
 }
-const upqPreKick = () => { if (upqPreWake) upqPreWake(); };
+const upqPreKick = () => { if (upqPreWake) upqPreWake(); else upqPreAgain = true; };   // 1.34.1: a kick while the loop reads the queue is not lost
 async function upqPrep() {
   if (upqPreOn) return;
   upqPreOn = true;
   try {
     while (upqBusy && !document.hidden) {
+      upqPreAgain = false;
       const now = Date.now(), held = (x) => x.claimedAt && now - x.claimedAt < UPQ_STALE;
       const free = (await upqList()).filter((x) => x.state === 'wait' && !held(x));
       const it = free.filter((x) => !(x.view && x.thumb) && !upqPreBad.has(x.id) && !upqSmallJobs.has(x.id))
         .sort((a, b) => (a.addedAt - b.addedAt) || (a.seq - b.seq))[0];
-      if (!it || free.filter((x) => x.view && x.thumb).length >= UPQ_PAR) {
+      // 1.34.1: up to UPQ_DEC made at once; ones being made count toward the UPQ_PAR made-ahead cap
+      if (!it || upqSmallJobs.size >= UPQ_DEC || free.filter((x) => x.view && x.thumb).length + upqSmallJobs.size >= UPQ_PAR) {
+        if (upqPreAgain) continue;
         await new Promise((r) => { upqPreWake = r; setTimeout(r, 1000); });
         upqPreWake = null;
         continue;
@@ -7510,7 +7534,7 @@ async function upqPrep() {
         return s;
       });
       upqSmallJobs.set(id, job);
-      try { await job; } catch (e) { upqPreBad.add(id); } finally { upqSmallJobs.delete(id); }
+      job.catch(() => { upqPreBad.add(id); }).finally(() => { upqSmallJobs.delete(id); upqPreKick(); });   // the loop goes on and may start the next one
     }
   } catch (e) { /* next run tries again */ }
   upqPreOn = false;
@@ -7667,7 +7691,7 @@ function openUpQueue() {
   const src = (it) => { if (!urls.has(it.id)) urls.set(it.id, URL.createObjectURL(it.thumb || it.file)); return urls.get(it.id); };
   const last = new Map();
   const mb = (n) => `${(n / 1048576).toFixed(2)}MB`;
-  const LABEL = { small:'미리보기 올리는 중', orig:'원본 올리는 중', resume:'이어 올리는 중', one:'올리는 중' };
+  const LABEL = { prep:'미리보기 만드는 중', small:'미리보기 올리는 중', orig:'원본 올리는 중', resume:'이어 올리는 중', one:'올리는 중' };
   // 1.31.0: step text and numbers in the row's text line, a thin green bar along the card's bottom edge.
   // Bytes only for what this page sends to Drive (XHR upload progress), else a moving striped bar
   const state = (it, now) => {
@@ -7976,8 +8000,13 @@ function openAlbum() {
   // 1.34.0: mode '' is the month grid, 'sel' picks photos to delete, 'dup' shows duplicate groups.
   // picked: ids picked in 'sel'. dupDel: id -> true (delete) or false (keep) in 'dup'. busy: a delete is running
   const st = { mode:'', picked:new Set(), dupDel:new Map(), busy:false };
+  // 1.34.1 grid columns by pinch: 3, 5, 7, 10, remembered on this phone only (store albumCols). 'dup' stays at 3
+  const COLS = [3, 5, 7, 10];
+  st.cols = COLS.includes(store.get('albumCols', 3)) ? store.get('albumCols', 3) : 3;
   const canDel = () => !PREVIEW && connected();
   let box = null, io = null, paintFoot = null;
+  // 1.34.1 'sel' tiles in screen order for drag select: selTiles [{id, t}], selIndex id -> index, selPaint repaints head and foot
+  let selTiles = [], selIndex = new Map(), selPaint = null;
   const setMode = (m) => { st.mode = m; st.picked = new Set(); st.dupDel = new Map(); draw(); const r = box && box.querySelector('.sheet-body'); if (r) r.scrollTop = 0; };
   // Confirm panel over the album, then delete one by one with 'N/M 지우는 중'
   const ask = (ids, after) => {
@@ -8035,6 +8064,8 @@ function openAlbum() {
       if (!r.failed.length) st.mode = '';
       draw();
     }));
+    selTiles = []; selIndex = new Map();
+    selPaint = () => { paintHead(); paintFoot(); };
     let month = '', grid = null;
     all.forEach((p) => {
       const m = p.date.slice(0, 7);
@@ -8054,6 +8085,9 @@ function openAlbum() {
       }, io);
       t.classList.add('sel');
       t.setAttribute('aria-pressed', String(st.picked.has(p.id)));
+      t.dataset.pid = p.id;
+      selIndex.set(p.id, selTiles.length);
+      selTiles.push({ id:p.id, t });
       grid.appendChild(t);
     });
   };
@@ -8061,8 +8095,11 @@ function openAlbum() {
     const groups = photoDupGroups();
     const ids = new Set();
     groups.forEach((g) => {
-      g.forEach((p, i) => { ids.add(p.id); if (!st.dupDel.has(p.id)) st.dupDel.set(p.id, i > 0); });   // default: keep the first uploaded, delete the rest
-      if (g.every((p) => st.dupDel.get(p.id))) st.dupDel.set(g[0].id, false);   // always at least one kept
+      // 1.34.1 default keep: the day's cover photo as shown on screen (calPhotoOf, pending picks included) if it is in the group, else the first uploaded
+      const rep = calPhotoOf(g[0].date);
+      const keep = (rep && g.find((p) => p.id === rep.id)) || g[0];
+      g.forEach((p) => { ids.add(p.id); if (!st.dupDel.has(p.id)) st.dupDel.set(p.id, p !== keep); });   // default: keep one, delete the rest
+      if (g.every((p) => st.dupDel.get(p.id))) st.dupDel.set(keep.id, false);   // always at least one kept
     });
     [...st.dupDel.keys()].forEach((id) => { if (!ids.has(id)) st.dupDel.delete(id); });
     const delIds = () => groups.flat().filter((p) => st.dupDel.get(p.id)).map((p) => p.id);
@@ -8120,6 +8157,8 @@ function openAlbum() {
     const all = photosDesc();
     body.innerHTML = '';
     if (!all.length || (!PREVIEW && photoSupport === 'no')) st.mode = '';
+    if (st.mode !== 'sel') { selTiles = []; selIndex = new Map(); selPaint = null; }
+    paintCols();
     if (st.mode) {
       const live = new Set(all.map((p) => p.id));
       st.picked.forEach((id) => { if (!live.has(id)) st.picked.delete(id); });
@@ -8151,10 +8190,164 @@ function openAlbum() {
         grid = h('div', { class:'agrid' });
         body.appendChild(grid);
       }
-      grid.appendChild(photoTile(p, () => openViewer(all, i), io));
+      const tl = photoTile(p, () => openViewer(all, i), io);
+      tl.dataset.pid = p.id;
+      grid.appendChild(tl);
     });
   };
-  box = openSheet({ title:'앨범', iconName:'photo', color:'photo', body, footer:foot, tall:true, onClose:() => { if (io) io.disconnect(); } });
+  // 1.34.1 touch gestures on the grid ('' and 'sel', not 'dup'): long press enters 'sel' with that photo picked, keep the finger down and drag
+  // to pick a range (auto scroll near the top and bottom edge), two-finger pinch changes columns. Touch events only, mouse clicks are unchanged.
+  // The move and end listeners of one press go on the touched node itself, because entering 'sel' redraws the grid and detaches that node
+  const root = () => box && box.querySelector('.sheet-body');
+  function paintCols() { const n = st.mode === 'dup' ? 3 : st.cols; body.style.setProperty('--acols', String(n)); body.dataset.cols = String(n); }
+  const EDGE = 60;          // auto scroll zone in px at the top and bottom of the scroll area
+  let g = null;             // one-finger press: {tid, x, y, lx, ly, id, tile, node, timer, drag, anchor, on, base, lo, hi, raf}
+  let pinch = null;         // {d0, i0}
+  let swallowUntil = 0, touchAt = 0;
+  const tileAt = (x, y) => {
+    const r = root();
+    if (!r) return null;
+    const rr = r.getBoundingClientRect();
+    const el = document.elementFromPoint(Math.min(Math.max(x, rr.left + 2), rr.right - 2), Math.min(Math.max(y, rr.top + 2), rr.bottom - 2));
+    const t = el && el.closest ? el.closest('.agrid .ptile') : null;
+    return t && body.contains(t) ? t : null;
+  };
+  const setPicked = (i, on) => {
+    const s = selTiles[i];
+    if (!s) return;
+    if (on) st.picked.add(s.id); else st.picked.delete(s.id);
+    s.t.setAttribute('aria-pressed', String(on));
+  };
+  // Range from the anchor to the tile under the finger gets the anchor's new state, tiles that leave the range go back to their state before the drag
+  const dragTo = (x, y) => {
+    if (!g || !g.drag || st.mode !== 'sel') return;
+    const a = selIndex.get(g.anchor);
+    const t = tileAt(x, y);
+    const c = t ? selIndex.get(t.dataset.pid) : undefined;
+    if (a == null || c == null) return;
+    const lo = Math.min(a, c), hi = Math.max(a, c);
+    if (lo === g.lo && hi === g.hi) return;
+    for (let i = Math.min(lo, g.lo); i <= Math.max(hi, g.hi) && i < selTiles.length; i++) setPicked(i, i >= lo && i <= hi ? g.on : g.base.has(selTiles[i].id));
+    g.lo = lo; g.hi = hi;
+    if (selPaint) selPaint();
+  };
+  const tick = () => {
+    if (!g || !g.drag) return;
+    const r = root();
+    if (r) {
+      const rr = r.getBoundingClientRect();
+      let v = 0;
+      if (g.ly < rr.top + EDGE) v = -Math.min(1, (rr.top + EDGE - g.ly) / EDGE);
+      else if (g.ly > rr.bottom - EDGE) v = Math.min(1, (g.ly - (rr.bottom - EDGE)) / EDGE);
+      if (v) {
+        const before = r.scrollTop;
+        r.scrollTop += Math.sign(v) * Math.max(2, Math.round(Math.abs(v) * 22));   // faster closer to the edge
+        if (r.scrollTop !== before) dragTo(g.lx, g.ly);
+      }
+    }
+    g.raf = requestAnimationFrame(tick);
+  };
+  const onMove = (e) => {
+    if (!g) return;
+    const p = [...e.touches].find((x) => x.identifier === g.tid);
+    if (!p) return;
+    g.lx = p.clientX; g.ly = p.clientY;
+    if (g.drag) { if (e.cancelable) e.preventDefault(); dragTo(g.lx, g.ly); return; }
+    if (e.touches.length > 1 || Math.hypot(g.lx - g.x, g.ly - g.y) > 10) stopPress();   // moved: a scroll, not a long press
+  };
+  const onEnd = (e) => {
+    if (!g || ![...e.changedTouches].some((x) => x.identifier === g.tid)) return;
+    if (g.drag) { swallowUntil = Date.now() + 500; if (e.cancelable) e.preventDefault(); }   // no photo open or second toggle after a long press
+    stopPress();
+  };
+  function stopPress() {
+    if (!g) return;
+    clearTimeout(g.timer);
+    if (g.raf) cancelAnimationFrame(g.raf);
+    g.node.removeEventListener('touchmove', onMove);
+    g.node.removeEventListener('touchend', onEnd);
+    g.node.removeEventListener('touchcancel', onEnd);
+    g = null;
+  }
+  const startDrag = () => {
+    if (!g || st.busy || (st.mode !== '' && st.mode !== 'sel')) { stopPress(); return; }
+    const id = g.id;
+    if (st.mode === '') {
+      // Enter 'sel' and keep the pressed photo where it was on screen
+      const r = root(), top0 = g.tile.getBoundingClientRect().top;
+      st.mode = 'sel'; st.picked = new Set(); st.dupDel = new Map();
+      draw();
+      const nt = selTiles[selIndex.get(id)];
+      if (r && nt) r.scrollTop += nt.t.getBoundingClientRect().top - top0;
+    }
+    const i = selIndex.get(id);
+    if (st.mode !== 'sel' || i == null) { stopPress(); return; }
+    g.drag = true; g.anchor = id; g.base = new Set(st.picked); g.on = !st.picked.has(id); g.lo = i; g.hi = i;
+    setPicked(i, g.on);
+    if (selPaint) selPaint();
+    try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) {}
+    g.raf = requestAnimationFrame(tick);
+  };
+  const setCols = (n, x, y) => {
+    const r = root();
+    const t = tileAt(x, y) || (r && tileAt(x, r.getBoundingClientRect().top + r.clientHeight / 2));
+    const mid = (el) => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
+    const y0 = t ? mid(t) : 0;
+    st.cols = n; store.set('albumCols', n); paintCols();
+    if (r && t) r.scrollTop += mid(t) - y0;   // the photo under the fingers stays where it was
+  };
+  // Listeners on the scroll area (not only the grid), so a finger below a short grid still counts for a pinch
+  const bindGestures = (sb) => {
+    sb.style.touchAction = 'pan-y';
+    sb.addEventListener('touchstart', (e) => {
+      touchAt = Date.now();
+      if (st.mode === 'dup' || st.busy) return;
+      if (e.touches.length === 2 && !(g && g.drag)) {
+        stopPress();
+        const [a, b] = e.touches;
+        pinch = { d0:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, i0:COLS.indexOf(st.cols) };
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      if (e.touches.length !== 1 || g) return;
+      const tile = e.target.closest ? e.target.closest('.agrid .ptile') : null;
+      if (!tile || !tile.dataset.pid) return;
+      const p = e.touches[0];
+      g = { tid:p.identifier, x:p.clientX, y:p.clientY, lx:p.clientX, ly:p.clientY, id:tile.dataset.pid, tile, node:e.target, drag:false, raf:0 };
+      g.node.addEventListener('touchmove', onMove, { passive:false });
+      g.node.addEventListener('touchend', onEnd, { passive:false });
+      g.node.addEventListener('touchcancel', onEnd, { passive:false });
+      g.timer = setTimeout(startDrag, 450);
+    }, { passive:false });
+    // Pinch: fingers closer by 0.75 per step means more columns, wider by 1.33 per step means fewer. Page zoom is blocked (touch-action and preventDefault)
+    sb.addEventListener('touchmove', (e) => {
+      if (!pinch && e.touches.length === 2 && !(g && g.drag) && st.mode !== 'dup' && !st.busy) {
+        // The second finger's touchstart is not always seen (it can land while the first one already moves), so a pinch can also start here
+        stopPress();
+        const [a, b] = e.touches;
+        pinch = { d0:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1, i0:COLS.indexOf(st.cols) };
+      }
+      if (!pinch) return;
+      if (e.cancelable) e.preventDefault();
+      if (e.touches.length < 2) return;
+      const [a, b] = e.touches;
+      const ratio = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d0;
+      let i = pinch.i0;
+      if (ratio < 1) i += Math.floor(Math.log(ratio) / Math.log(0.75));
+      else i -= Math.floor(Math.log(ratio) / Math.log(1.33));
+      i = Math.max(0, Math.min(COLS.length - 1, i));
+      if (COLS[i] !== st.cols) setCols(COLS[i], (a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2);
+    }, { passive:false });
+    const pinchEnd = (e) => { if (pinch && e.touches.length < 2) { pinch = null; swallowUntil = Date.now() + 500; } };
+    sb.addEventListener('touchend', pinchEnd);
+    sb.addEventListener('touchcancel', pinchEnd);
+    sb.addEventListener('click', (e) => {
+      if (Date.now() < swallowUntil && e.target.closest && e.target.closest('.agrid .ptile')) { e.preventDefault(); e.stopPropagation(); }
+    }, true);
+    sb.addEventListener('contextmenu', (e) => { if (Date.now() - touchAt < 2000 && e.target.closest && e.target.closest('.agrid .ptile')) e.preventDefault(); });
+  };
+  box = openSheet({ title:'앨범', iconName:'photo', color:'photo', body, footer:foot, tall:true, onClose:() => { stopPress(); pinch = null; if (io) io.disconnect(); } });
+  if (root()) bindGestures(root());
   albumRedraw = draw;
   draw();
 }
